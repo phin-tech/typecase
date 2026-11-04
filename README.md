@@ -62,8 +62,8 @@ let panel = leader.menu().map(|menu| which_key(&menu, Placement::Bottom, cx));
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.2.0" }
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.2.0" } # headless
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.3.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.3.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to
@@ -76,4 +76,6 @@ a checkout of Typecase, `typecase = { path = "../typecase" }` works too, and is 
 Call `typecase::theme::init(cx)` after `gpui_kit::init(cx)` and before opening windows.
 It installs the shared cream/charcoal palette in both appearances and applies the current one.
 Apps choose the appearance and manage their text scaling; views use `cx.theme()`.
+`typecase::theme::init_with(cx, |theme| …)` lets an app add to each theme first, such as its fonts or syntax colours.
+A colour key the kit doesn't know is dropped silently (links are `link`, not `link.foreground`), so test that a new one arrives.
 The palette is compiled into the library from `assets/theme.json`.

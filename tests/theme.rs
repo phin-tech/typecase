@@ -92,3 +92,43 @@ fn text_reads_at_four_and_a_half_to_one_on_pages_and_selected_rows(cx: &mut Test
         }
     });
 }
+
+#[gpui_kit::test]
+fn an_app_can_add_its_own_fonts_to_each_theme(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        typecase::theme::init_with(cx, |theme| {
+            theme.mono_font_family = Some(
+                if theme.mode.is_dark() {
+                    "Dark Mono"
+                } else {
+                    "Light Mono"
+                }
+                .into(),
+            );
+        });
+        for (mode, font) in [
+            (ThemeMode::Dark, "Dark Mono"),
+            (ThemeMode::Light, "Light Mono"),
+        ] {
+            Theme::change(mode, None, cx);
+            assert_eq!(cx.theme().mono_font_family.as_ref(), font);
+            assert_eq!(
+                rgb(cx.theme().list_active),
+                if mode.is_dark() { 0x303244 } else { 0xeee5ef }
+            );
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn links_are_the_palettes_green_not_the_accent(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        typecase::theme::init(cx);
+        for (mode, expected) in [(ThemeMode::Light, 0x476c65), (ThemeMode::Dark, 0x99b5a0)] {
+            Theme::change(mode, None, cx);
+            assert_eq!(rgb(cx.theme().link), expected, "{mode:?}");
+        }
+    });
+}

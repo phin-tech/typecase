@@ -10,7 +10,7 @@ license.workspace = true
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -22,7 +22,7 @@ dbg_macro = "warn"
 todo = "warn"
 
 [dependencies]
-typecase-leader = { path = "crates/leader", version = "0.2.0" }
+typecase-leader = { path = "crates/leader", version = "0.3.0" }
 # The same pinned GPUI snapshot as the apps that use it; bump them together.
 gpui-kit = "=0.9.0"
 
