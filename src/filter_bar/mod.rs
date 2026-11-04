@@ -1,0 +1,699 @@
+//! A filter bar: a text box whose filters are pills. Type `key:value` and pick from what's suggested, or choose from
+//! `+ Filter`; Return turns what's left into filters and text to search for. Click a pill to change it.
+//!
+//! The app says what kinds of filter there are ([`Kind`]) and what each can be ([`Choice`]), and hears of every
+//! change as a [`FilterBarEvent::Changed`] carrying the [`Filters`]. What they mean is the app's business.
+//!
+//! Keys: Return takes the highlighted suggestion or, with none, reads what's typed; Tab takes a suggestion; ↑ and ↓
+//! move through them; Escape closes them, and with none open, says [`FilterBarEvent::Dismissed`] so the app can put
+//! focus back where it was.
+
+pub mod query;
+
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{
+    Enter, Escape, IndentInline, InlineToken, Input, InputContent, InputEvent, InputState,
+    MoveDown, MoveUp, Position,
+};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+pub use query::{Choice, Filter, Filters, Kind};
+use query::{Part, TEXT, Typing};
+
+/// The most suggestions shown at once.
+const SUGGESTIONS: usize = 7;
+
+/// What a kind of filter can be, as the app says now: called with a kind's key.
+pub type Choices = Rc<dyn Fn(&str, &App) -> Vec<Choice>>;
+
+pub enum FilterBarEvent {
+    /// The filters changed, from typing, a pill, the menu or Clear.
+    Changed(Filters),
+    /// Escape, with nothing to close: the app can put focus back where it was.
+    Dismissed,
+}
+
+/// One row under the box: a pill to make, or else the rest of the word.
+#[derive(Clone, Debug, PartialEq)]
+struct Suggestion {
+    label: String,
+    token: Option<String>,
+    rest: String,
+}
+
+pub struct FilterBar {
+    input: Entity<InputState>,
+    kinds: Vec<Kind>,
+    choices: Choices,
+    filters: Filters,
+    /// Showing suggestions, which follow focus and close with Escape.
+    focused: bool,
+    closed: bool,
+    pick: usize,
+    /// Why what was typed couldn't be read, until it's changed.
+    error: Option<String>,
+    _input: Vec<Subscription>,
+}
+
+impl EventEmitter<FilterBarEvent> for FilterBar {}
+
+impl FilterBar {
+    pub fn new(
+        kinds: Vec<Kind>,
+        choices: impl Fn(&str, &App) -> Vec<Choice> + 'static,
+        placeholder: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FilterBar {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
+            match event {
+                InputEvent::Change => this.typed(cx),
+                InputEvent::Focus => this.focused = true,
+                InputEvent::Blur => this.focused = false,
+                InputEvent::PressEnter { .. } => {}
+            }
+            cx.notify();
+        });
+        FilterBar {
+            input,
+            kinds,
+            choices: Rc::new(choices),
+            filters: Filters::default(),
+            focused: false,
+            closed: false,
+            pick: 0,
+            error: None,
+            _input: vec![subscription],
+        }
+    }
+
+    pub fn filters(&self) -> &Filters {
+        &self.filters
+    }
+
+    /// Shows `filters`, as when the app restores them; says nothing back.
+    pub fn set_filters(&mut self, filters: Filters, window: &mut Window, cx: &mut Context<Self>) {
+        self.filters = filters;
+        self.rebuild(String::new(), window, cx);
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.input.focus_handle(cx).focus(window, cx);
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.input.focus_handle(cx).is_focused(window)
+    }
+
+    fn choices(&self, key: &str, cx: &App) -> Vec<Choice> {
+        (self.choices)(key, cx)
+    }
+
+    fn kind(&self, key: &str) -> Option<&Kind> {
+        self.kinds.iter().find(|kind| kind.key == key)
+    }
+
+    /// What a pill says: `repo:Red Pen`, `+bug`, or text in quotes.
+    fn label(&self, filter: &Filter, cx: &App) -> String {
+        if filter.key == TEXT {
+            return format!("\u{201c}{}\u{201d}", filter.value);
+        }
+        let title = self
+            .choices(&filter.key, cx)
+            .into_iter()
+            .find(|choice| choice.value == filter.value)
+            .map_or_else(|| filter.value.clone(), |choice| choice.title);
+        match self.kind(&filter.key).and_then(|kind| kind.sigil) {
+            Some(sigil) => format!("{sigil}{title}"),
+            None => format!("{}:{title}", filter.key),
+        }
+    }
+
+    fn change(&mut self, filters: Filters, cx: &mut Context<Self>) {
+        if filters != self.filters {
+            self.filters = filters;
+            cx.emit(FilterBarEvent::Changed(self.filters.clone()));
+        }
+        cx.notify();
+    }
+
+    /// Follows what changed in the box: pills are filters as soon as they're there, and the rest waits for Return.
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        self.pick = 0;
+        self.closed = false;
+        self.error = None;
+        let ids: Vec<String> = self
+            .input
+            .read(cx)
+            .tokens()
+            .iter()
+            .map(|span| span.token().id().to_string())
+            .collect();
+        let filters = Filters::from_token_ids(ids.iter().map(String::as_str));
+        self.change(filters, cx);
+    }
+
+    /// What's in the box outside its pills.
+    fn plain_text(&self, cx: &App) -> String {
+        let state = self.input.read(cx);
+        let value = state.value().to_string();
+        let mut plain = String::new();
+        let mut at = 0;
+        for span in state.tokens() {
+            plain.push_str(&value[at..span.range().start]);
+            at = span.range().end;
+        }
+        plain.push_str(&value[at..]);
+        plain.trim().to_string()
+    }
+
+    /// Where the word at the cursor starts, and what could finish it.
+    fn suggestions(&self, cx: &App) -> Option<(usize, Vec<Suggestion>)> {
+        if self.closed {
+            return None;
+        }
+        let state = self.input.read(cx);
+        let value = state.value().to_string();
+        let cursor = state.cursor().min(value.len());
+        let tokens_end = state
+            .tokens()
+            .iter()
+            .map(|span| span.range().end)
+            .filter(|end| *end <= cursor)
+            .max()
+            .unwrap_or(0);
+        let start = query::word_start(&value[..cursor], tokens_end);
+        let word = &value[start..cursor];
+        if word.is_empty() {
+            return None;
+        }
+        let mut found: Vec<Suggestion> = match query::typing(word, &self.kinds) {
+            Typing::Key(typed) => self
+                .kinds
+                .iter()
+                .filter(|kind| kind.key.starts_with(&typed.to_lowercase()))
+                .map(|kind| Suggestion {
+                    label: format!("{}:  {}", kind.key, kind.label),
+                    token: None,
+                    rest: format!("{}:", &kind.key[typed.len().min(kind.key.len())..]),
+                })
+                .collect(),
+            Typing::Value(kind, typed) => {
+                let choices = self.choices(&kind.key, cx);
+                let mut found: Vec<Suggestion> = query::matching(typed, &choices)
+                    .into_iter()
+                    .map(|choice| Suggestion {
+                        label: choice.title.clone(),
+                        token: Some(query::token_id(&Filter::new(&kind.key, &choice.value))),
+                        rest: String::new(),
+                    })
+                    .collect();
+                let exact = choices
+                    .iter()
+                    .any(|choice| choice.value.eq_ignore_ascii_case(typed));
+                if kind.open && !typed.is_empty() && !exact {
+                    found.insert(
+                        0,
+                        Suggestion {
+                            label: format!("{}:{typed}", kind.key),
+                            token: Some(query::token_id(&Filter::new(&kind.key, typed))),
+                            rest: String::new(),
+                        },
+                    );
+                }
+                found
+            }
+        };
+        found.truncate(SUGGESTIONS);
+        (!found.is_empty()).then_some((start, found))
+    }
+
+    /// Finishes the word at the cursor, as a pill if it names something. False if nothing was suggested.
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((start, found)) = self.suggestions(cx) else {
+            return false;
+        };
+        let choice = found[self.pick.min(found.len() - 1)].clone();
+        let cursor = self.input.read(cx).cursor();
+        let label = choice
+            .token
+            .as_deref()
+            .and_then(query::from_token_id)
+            .map(|filter| self.label(&filter, cx));
+        self.input
+            .update(cx, |input, cx| match (choice.token, label) {
+                (Some(id), Some(label)) => {
+                    let _ = input.replace_range_with_token(
+                        start..cursor,
+                        InlineToken::new(id, label),
+                        window,
+                        cx,
+                    );
+                    input.insert(" ", window, cx);
+                }
+                _ => input.insert(choice.rest, window, cx),
+            });
+        true
+    }
+
+    /// Turns everything typed into filters, or says what it couldn't read and leaves it to be changed.
+    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let plain = self.plain_text(cx);
+        let mut filters = self.filters.clone();
+        let mut unread = vec![];
+        for part in query::parts(&plain, &self.kinds) {
+            match part {
+                Part::Filter(kind, typed) => {
+                    let choices = self.choices(&kind.key, cx);
+                    match query::resolve(kind, typed, &choices) {
+                        Ok(value) => {
+                            let filter = Filter::new(&kind.key, value);
+                            if !filters.has(&filter) {
+                                filters.pills.push(filter);
+                            }
+                        }
+                        Err(why) => {
+                            self.error = Some(why);
+                            unread.push(format!("{}:{typed}", kind.key));
+                        }
+                    }
+                }
+                Part::Text(text) => filters.text = text,
+            }
+        }
+        self.change(filters, cx);
+        self.rebuild(unread.join(" "), window, cx);
+    }
+
+    /// Makes the box show the filters as pills, then `rest` to go on typing.
+    fn rebuild(&mut self, rest: String, window: &mut Window, cx: &mut Context<Self>) {
+        let mut text = String::new();
+        let mut spans = vec![];
+        for id in self.filters.token_ids() {
+            let Some(filter) = query::from_token_id(&id) else {
+                continue;
+            };
+            let label = self.label(&filter, cx);
+            let start = text.len();
+            text.push_str(&label);
+            spans.push((start..text.len(), InlineToken::new(id, label)));
+            text.push(' ');
+        }
+        text.push_str(&rest);
+        let content = spans.into_iter().try_fold(
+            InputContent::new(text.clone()),
+            |content, (range, token)| content.with_token(range, token),
+        );
+        let Ok(content) = content else {
+            return;
+        };
+        if content == self.input.read(cx).content() {
+            return;
+        }
+        let character = text.encode_utf16().count() as u32;
+        self.input.update(cx, |input, cx| {
+            input.set_value(content, window, cx);
+            input.set_cursor_position(Position { line: 0, character }, window, cx);
+        });
+    }
+
+    /// Clicking a pill turns it back into words to change.
+    fn edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(filter) = query::from_token_id(id) else {
+            return;
+        };
+        let typed = if filter.key == TEXT {
+            filter.value.clone()
+        } else {
+            let title = self
+                .choices(&filter.key, cx)
+                .into_iter()
+                .find(|choice| choice.value == filter.value)
+                .map_or_else(|| filter.value.clone(), |choice| choice.title);
+            // A title with a space wouldn't read back as one word.
+            let shown = if title.contains(char::is_whitespace) {
+                filter.value.clone()
+            } else {
+                title
+            };
+            format!("{}:{shown}", filter.key)
+        };
+        let mut filters = self.filters.clone();
+        if filter.key == TEXT {
+            filters.text.clear();
+        } else {
+            filters.pills.retain(|pill| *pill != filter);
+        }
+        self.change(filters, cx);
+        self.rebuild(typed, window, cx);
+        self.focus(window, cx);
+    }
+
+    /// Adds or takes away a filter, as the `+ Filter` menu does.
+    pub fn toggle(&mut self, filter: Filter, window: &mut Window, cx: &mut Context<Self>) {
+        let mut filters = self.filters.clone();
+        filters.toggle(filter);
+        self.change(filters, cx);
+        self.rebuild(String::new(), window, cx);
+    }
+
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = None;
+        self.change(Filters::default(), cx);
+        self.rebuild(String::new(), window, cx);
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some((_, found)) = self.suggestions(cx) else {
+            return;
+        };
+        let last = found.len() - 1;
+        self.pick = self.pick.min(last).saturating_add_signed(by).min(last);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn render_suggestions(
+        &self,
+        found: Vec<Suggestion>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let picked = self.pick.min(found.len().saturating_sub(1));
+        let theme = cx.theme();
+        let hover = theme.accent.opacity(0.6);
+        let rows: Vec<_> = found
+            .into_iter()
+            .enumerate()
+            .map(|(index, suggestion)| {
+                h_flex()
+                    .id(("filter-suggestion", index))
+                    .debug_selector(move || format!("filter-suggestion-{index}"))
+                    .h_7()
+                    .px_2()
+                    .rounded(theme.radius)
+                    .when(index == picked, |row| row.bg(theme.accent))
+                    .hover(move |row| row.bg(hover))
+                    .child(suggestion.label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick = index;
+                        this.accept(window, cx);
+                    }))
+            })
+            .collect();
+        deferred(
+            v_flex()
+                .id("filter-suggestions")
+                .absolute()
+                .top_full()
+                .mt_1()
+                .left_0()
+                .w(px(320.))
+                .p_1()
+                .gap_px()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .text_color(theme.popover_foreground)
+                .text_sm()
+                .children(rows),
+        )
+        .with_priority(1)
+    }
+
+    /// `+ Filter`: each kind's choices, checked when chosen.
+    fn add_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let kinds = self.kinds.clone();
+        let choices = self.choices.clone();
+        let filters = self.filters.clone();
+        Button::new("add-filter")
+            .ghost()
+            .small()
+            .icon(IconName::Plus)
+            .label("Filter")
+            .dropdown_menu(move |mut menu: PopupMenu, window, cx| {
+                for kind in &kinds {
+                    let options = choices(&kind.key, cx);
+                    if options.is_empty() {
+                        continue;
+                    }
+                    let (key, view, filters) = (kind.key.clone(), view.clone(), filters.clone());
+                    menu = menu.submenu(kind.label.clone(), window, cx, move |mut menu, _, _| {
+                        for choice in &options {
+                            let filter = Filter::new(&key, &choice.value);
+                            let view = view.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(choice.title.clone())
+                                    .checked(filters.has(&filter))
+                                    .on_click(move |_, window, cx| {
+                                        let filter = filter.clone();
+                                        view.update(cx, |this, cx| this.toggle(filter, window, cx));
+                                    }),
+                            );
+                        }
+                        menu
+                    });
+                }
+                menu
+            })
+    }
+}
+
+impl Render for FilterBar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let found = self
+            .focused
+            .then(|| self.suggestions(cx))
+            .flatten()
+            .map(|(_, found)| self.render_suggestions(found, cx));
+        let view = cx.entity().downgrade();
+        let empty = self.filters.is_empty() && self.plain_text(cx).is_empty();
+        let error = self.error.clone();
+        let danger = cx.theme().danger;
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            // These run before the box sees the key, so only open suggestions take the arrows.
+                            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                                cx.stop_propagation();
+                                if !this.accept(window, cx) {
+                                    this.commit(window, cx);
+                                }
+                            }))
+                            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                                if this.accept(window, cx) {
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .capture_action(
+                                cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)),
+                            )
+                            .capture_action(
+                                cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)),
+                            )
+                            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                                cx.stop_propagation();
+                                if this.suggestions(cx).is_some() {
+                                    this.closed = true;
+                                    cx.notify();
+                                } else {
+                                    cx.emit(FilterBarEvent::Dismissed);
+                                }
+                            }))
+                            .child(
+                                Input::new(&self.input)
+                                    .small()
+                                    .prefix(Icon::new(IconName::Search).small())
+                                    .on_token_click(move |event, window, cx| {
+                                        let id = event.token().id().to_string();
+                                        let _ =
+                                            view.update(cx, |this, cx| this.edit(&id, window, cx));
+                                    }),
+                            )
+                            .children(found),
+                    )
+                    .child(self.add_button(cx))
+                    .when(!empty, |row| {
+                        row.child(
+                            Button::new("clear-filters")
+                                .ghost()
+                                .small()
+                                .label("Clear")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.clear(window, cx)),
+                                ),
+                        )
+                    }),
+            )
+            .when_some(error, |this, error| {
+                this.child(div().text_xs().text_color(danger).child(error))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::base::Root;
+    use gpui_kit::{
+        AppContext as _, Context, Entity, Focusable as _, TestAppContext, VisualTestContext,
+    };
+
+    use super::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind};
+
+    fn kinds() -> Vec<Kind> {
+        vec![
+            Kind::new("repo", "Repository"),
+            Kind::new("author", "Author").open(),
+            Kind::new("label", "Label").sigil('+'),
+        ]
+    }
+
+    fn choices(key: &str, _: &gpui_kit::App) -> Vec<Choice> {
+        match key {
+            "repo" => vec![
+                Choice::new("phin-tech/redpen", "redpen"),
+                Choice::new("acme/api", "api"),
+            ],
+            "label" => vec![Choice::plain("bug")],
+            _ => vec![],
+        }
+    }
+
+    /// A focused bar, and every change it says.
+    fn bar(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<FilterBar>,
+        Rc<RefCell<Vec<Filters>>>,
+        &mut VisualTestContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let said = Rc::new(RefCell::new(vec![]));
+        let bar = Rc::new(RefCell::new(None));
+        let (_, cx) = cx.add_window_view(|window, cx: &mut Context<Root>| {
+            let filter_bar = cx.new(|cx| FilterBar::new(kinds(), choices, "Filter", window, cx));
+            let heard = said.clone();
+            cx.subscribe(&filter_bar, move |_, _, event: &FilterBarEvent, _| {
+                if let FilterBarEvent::Changed(filters) = event {
+                    heard.borrow_mut().push(filters.clone());
+                }
+            })
+            .detach();
+            *bar.borrow_mut() = Some(filter_bar.clone());
+            Root::new(filter_bar, window, cx)
+        });
+        let bar = bar.borrow_mut().take().unwrap();
+        cx.update(|window, cx| {
+            let input = bar.read(cx).input.clone();
+            input.focus_handle(cx).focus(window, cx);
+        });
+        (bar, said, cx)
+    }
+
+    fn filters(bar: &Entity<FilterBar>, cx: &mut VisualTestContext) -> Filters {
+        bar.read_with(cx, |bar, _| bar.filters().clone())
+    }
+
+    #[gpui_kit::test]
+    fn picking_a_suggestion_makes_a_pill_at_once(cx: &mut TestAppContext) {
+        let (bar, said, cx) = bar(cx);
+        cx.simulate_input("repo:red");
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        assert_eq!(
+            filters(&bar, cx).pills,
+            [Filter::new("repo", "phin-tech/redpen")]
+        );
+        assert_eq!(said.borrow().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_key_is_finished_then_its_value_offered(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        cx.simulate_input("aut");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("ana");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(filters(&bar, cx).pills, [Filter::new("author", "ana")]);
+    }
+
+    #[gpui_kit::test]
+    fn return_reads_filters_and_the_rest_as_text(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        cx.simulate_input("flaky +bug leases");
+        cx.simulate_keystrokes("escape enter");
+        cx.run_until_parked();
+        let filters = filters(&bar, cx);
+        assert_eq!(filters.pills, [Filter::new("label", "bug")]);
+        assert_eq!(filters.text, "flaky leases");
+    }
+
+    #[gpui_kit::test]
+    fn something_that_isnt_a_choice_is_left_to_change(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        cx.simulate_input("repo:nope");
+        cx.simulate_keystrokes("escape enter");
+        cx.run_until_parked();
+        bar.read_with(cx, |bar, cx| {
+            assert!(bar.filters().is_empty());
+            assert_eq!(bar.error.as_deref(), Some("No repository called nope"));
+            assert_eq!(bar.plain_text(cx), "repo:nope");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_toggles_and_clear_empties(cx: &mut TestAppContext) {
+        let (bar, said, cx) = bar(cx);
+        cx.update(|window, cx| {
+            bar.update(cx, |bar, cx| {
+                bar.toggle(Filter::new("label", "bug"), window, cx);
+                bar.toggle(Filter::new("repo", "acme/api"), window, cx);
+                bar.toggle(Filter::new("label", "bug"), window, cx);
+            });
+        });
+        assert_eq!(filters(&bar, cx).pills, [Filter::new("repo", "acme/api")]);
+        cx.update(|window, cx| bar.update(cx, |bar, cx| bar.clear(window, cx)));
+        assert!(filters(&bar, cx).is_empty());
+        assert_eq!(said.borrow().len(), 4);
+    }
+
+    #[gpui_kit::test]
+    fn escape_with_nothing_open_says_dismissed(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        let dismissed = Rc::new(RefCell::new(false));
+        let heard = dismissed.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&bar, move |_, event: &FilterBarEvent, _| {
+                if matches!(event, FilterBarEvent::Dismissed) {
+                    *heard.borrow_mut() = true;
+                }
+            })
+            .detach();
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(*dismissed.borrow());
+    }
+}

@@ -1,0 +1,43 @@
+# Typecase
+
+Parts for Phin Tech's Mac apps on [GPUI](https://gpui.rs) and [gpui-kit](https://gpui-kit.com), shared so each app
+needn't grow its own. It's pinned to the same gpui-kit as the apps (`=0.9.0`); bump them together.
+
+## Filter bar
+
+A search box whose filters are pills, from Twisted Pair's Stream filter, made general:
+
+- Type `key:value` (or an alias, or a sigil like `+bug`) and pick from the suggestions; Tab or Return makes a pill.
+- `+ Filter` lists every kind's choices, checked when chosen. Clear empties it.
+- Return reads whatever's left: `key:value` words become pills, the rest is text to search for. A value that isn't
+  one of a kind's choices stays typed, with the reason under the box.
+- Click a pill to turn it back into words. Escape closes the suggestions, or with none open, says `Dismissed`.
+
+```rust
+use typecase::{Choice, FilterBar, FilterBarEvent, Kind};
+
+let kinds = vec![
+    Kind::new("repo", "Repository").alias("in"),
+    Kind::new("author", "Author").open(), // any value, not only a choice
+    Kind::new("label", "Label").sigil('+'),
+];
+let bar = cx.new(|cx| {
+    FilterBar::new(kinds, |key, cx| choices_for(key, cx), "Filter", window, cx)
+});
+cx.subscribe(&bar, |this, _, event: &FilterBarEvent, cx| match event {
+    FilterBarEvent::Changed(filters) => this.narrow(filters, cx), // filters.pills, filters.text
+    FilterBarEvent::Dismissed => this.focus_list(cx),
+})
+.detach();
+```
+
+What the filters mean is the app's: the bar only says which are set. `Filters::values("repo")` gives a kind's
+values; within a kind they usually mean any of them, and across kinds, all.
+
+## Using it
+
+```toml
+typecase = { git = "ssh://git@git.phin.tech/sam/typecase.git", tag = "v0.1.0" }
+```
+
+`just check` runs formatting, clippy and the tests.
