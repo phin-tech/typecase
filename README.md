@@ -44,3 +44,10 @@ Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch i
 a checkout of Typecase, `typecase = { path = "../typecase" }` works too, and is quicker to change both at once.
 
 `just check` runs formatting, clippy and the tests.
+
+## Theme
+
+Call `typecase::theme::init(cx)` after `gpui_kit::init(cx)` and before opening windows.
+It installs the shared cream/charcoal palette in both appearances and applies the current one.
+Apps choose the appearance and manage their text scaling; views use `cx.theme()`.
+The palette is compiled into the library from `assets/theme.json`.
