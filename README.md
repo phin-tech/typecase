@@ -37,7 +37,10 @@ values; within a kind they usually mean any of them, and across kinds, all.
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.phin.tech/sam/typecase.git", tag = "v0.1.0" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.1.0" }
 ```
+
+Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to
+a checkout of Typecase, `typecase = { path = "../typecase" }` works too, and is quicker to change both at once.
 
 `just check` runs formatting, clippy and the tests.
