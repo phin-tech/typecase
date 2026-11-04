@@ -55,8 +55,7 @@ pub struct FilterBar {
     kinds: Vec<Kind>,
     choices: Choices,
     filters: Filters,
-    /// Showing suggestions, which follow focus and close with Escape.
-    focused: bool,
+    /// Suggestions closed with Escape, until the next change.
     closed: bool,
     pick: usize,
     /// Why what was typed couldn't be read, until it's changed.
@@ -78,9 +77,7 @@ impl FilterBar {
         let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
             match event {
                 InputEvent::Change => this.typed(cx),
-                InputEvent::Focus => this.focused = true,
-                InputEvent::Blur => this.focused = false,
-                InputEvent::PressEnter { .. } => {}
+                InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. } => {}
             }
             cx.notify();
         });
@@ -89,7 +86,6 @@ impl FilterBar {
             kinds,
             choices: Rc::new(choices),
             filters: Filters::default(),
-            focused: false,
             closed: false,
             pick: 0,
             error: None,
@@ -471,9 +467,10 @@ impl FilterBar {
 }
 
 impl Render for FilterBar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let found = self
-            .focused
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Asked of the window, not followed from focus events, which a window that isn't key doesn't send.
+        let focused = self.input.focus_handle(cx).is_focused(window);
+        let found = focused
             .then(|| self.suggestions(cx))
             .flatten()
             .map(|(_, found)| self.render_suggestions(found, cx));
@@ -627,6 +624,23 @@ mod tests {
             [Filter::new("repo", "phin-tech/redpen")]
         );
         assert_eq!(said.borrow().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn suggestions_show_under_the_box_while_typing(cx: &mut TestAppContext) {
+        let (_, _, cx) = bar(cx);
+        cx.simulate_input("repo:");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("filter-suggestion-0").is_some(),
+            "suggestions are drawn"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("filter-suggestion-0").is_none(),
+            "escape closes them"
+        );
     }
 
     #[gpui_kit::test]
