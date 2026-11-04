@@ -34,10 +34,36 @@ cx.subscribe(&bar, |this, _, event: &FilterBarEvent, cx| match event {
 What the filters mean is the app's: the bar only says which are set. `Filters::values("repo")` gives a kind's
 values; within a kind they usually mean any of them, and across kinds, all.
 
+## Leader menu
+
+A Spacemacs-style leader: a tree of named actions behind one key, and the which-key panel showing what each next key
+does. The state is in `typecase-leader`, which has no UI dependency, so a headless editor can drive it; the panel is
+`typecase::leader::which_key`.
+
+```rust
+use typecase::leader::{Binding, Leader, Placement, Press, which_key};
+
+let mut leader = Leader::new(Binding::group("leader", vec![
+    ('f', Binding::group("file", vec![('s', Binding::action("save", "file.save"))])),
+    ('q', Binding::action("quit", "app.quit")),
+]));
+leader.open(); // on SPC
+match leader.press('f') {
+    Press::Pending => {}                   // a group: the menu stays open
+    Press::Run(name) => this.run(&name),   // an action, by the name the app gave it
+    Press::Unbound => {}                   // nothing there: the menu has closed
+}
+// Backspace is `leader.back()`, Escape `leader.close()`.
+let panel = leader.menu().map(|menu| which_key(&menu, Placement::Bottom, cx));
+```
+
+`Binding::action_names` lists every action, so an app can test that it handles each one.
+
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.1.0" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.2.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.2.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

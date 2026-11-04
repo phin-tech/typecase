@@ -1,0 +1,10 @@
+[package]
+name = "typecase-leader"
+description = "A leader key's tree of named actions, in the style of Spacemacs, with no UI dependency."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true

@@ -1,24 +1,36 @@
 [package]
 name = "typecase"
-description = "Parts for GPUI apps on gpui-kit, shared between Phin Tech's: a filter bar with pills first."
-version = "0.1.0"
-edition = "2024"
+description = "Parts for GPUI apps on gpui-kit, shared between Phin Tech's: a filter bar, a leader menu and a theme."
+version.workspace = true
+edition.workspace = true
 publish = false
+license.workspace = true
+
+[workspace]
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
 license = "Apache-2.0"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
 [dependencies]
+typecase-leader = { path = "crates/leader", version = "0.2.0" }
 # The same pinned GPUI snapshot as the apps that use it; bump them together.
 gpui-kit = "=0.9.0"
 
 [dev-dependencies]
 gpui-kit = { version = "=0.9.0", features = ["test-support"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-dbg_macro = "warn"
-todo = "warn"
+[lints]
+workspace = true
 
 [profile.dev.package]
 gpui-pre = { opt-level = 3 }
