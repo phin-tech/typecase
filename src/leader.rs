@@ -25,7 +25,12 @@ pub enum Placement {
 /// The panel listing what each next key does. Top and Bottom are bars for the app to put in its layout;
 /// Middle fills its parent and centres a floating panel, so it belongs in an absolutely placed overlay.
 pub fn which_key(menu: &Menu, placement: Placement, cx: &App) -> AnyElement {
-    let title = std::iter::once("SPC".to_string())
+    which_key_for("SPC", menu, placement, cx)
+}
+
+/// [`which_key`] for a leader other than Space, named as the panel's title starts: `,`.
+pub fn which_key_for(leader: &str, menu: &Menu, placement: Placement, cx: &App) -> AnyElement {
+    let title = std::iter::once(leader.to_string())
         .chain(menu.path.chars().map(String::from))
         .collect::<Vec<_>>()
         .join(" ");
