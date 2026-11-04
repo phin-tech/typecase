@@ -9,4 +9,4 @@ pub mod filter_bar;
 pub mod leader;
 pub mod theme;
 
-pub use filter_bar::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind};
+pub use filter_bar::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind, Search};

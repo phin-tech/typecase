@@ -11,6 +11,9 @@ A search box whose filters are pills, from Twisted Pair's Stream filter, made ge
 - `+ Filter` lists every kind's choices, checked when chosen. Clear empties it.
 - Return reads whatever's left: `key:value` words become pills, the rest is text to search for. A value that isn't
   one of a kind's choices stays typed, with the reason under the box.
+- `-key:value`, `!key:value` or `NOT key:value` makes a pill that leaves things out; `Filters::excluded` gives them.
+- In the text, `-word`, `!word` and `NOT word` leave things out and `"a phrase"` stays together: `Filters::search()`
+  reads it, and `Search::matches` tests a string against it.
 - Click a pill to turn it back into words. Escape closes the suggestions, or with none open, says `Dismissed`.
 
 ```rust

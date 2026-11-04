@@ -77,11 +77,12 @@ impl Choice {
     }
 }
 
-/// One filter: a kind's key and the value it's set to.
+/// One filter: a kind's key and the value it's set to, or with `negated`, the value it mustn't be.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Filter {
     pub key: String,
     pub value: String,
+    pub negated: bool,
 }
 
 impl Filter {
@@ -89,7 +90,87 @@ impl Filter {
         Filter {
             key: key.into(),
             value: value.into(),
+            negated: false,
         }
+    }
+
+    /// A filter that leaves out what has this value: `-repo:x`.
+    pub fn not(key: impl Into<String>, value: impl Into<String>) -> Filter {
+        Filter {
+            negated: true,
+            ..Filter::new(key, value)
+        }
+    }
+}
+
+/// A word without the `-` or `!` that leaves out what it names, and whether it had one.
+pub fn negation(word: &str) -> (bool, &str) {
+    match word.strip_prefix(['-', '!']) {
+        Some(rest) if !rest.is_empty() => (true, rest),
+        _ => (false, word),
+    }
+}
+
+/// Text to search for: words that must all be found, and words that mustn't. A quoted phrase is one word; a word
+/// after `-`, `!` or `NOT` is one to leave out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Search {
+    pub words: Vec<String>,
+    pub excluded: Vec<String>,
+}
+
+impl Search {
+    pub fn parse(text: &str) -> Search {
+        let mut search = Search::default();
+        let mut not = false;
+        let mut rest = text.trim();
+        while !rest.is_empty() {
+            let (negated, word, after) = if let Some(quoted) = rest.strip_prefix('"') {
+                let end = quoted.find('"').unwrap_or(quoted.len());
+                (false, &quoted[..end], quoted.get(end + 1..).unwrap_or(""))
+            } else if let Some(quoted) = rest
+                .strip_prefix(['-', '!'])
+                .and_then(|r| r.strip_prefix('"'))
+            {
+                let end = quoted.find('"').unwrap_or(quoted.len());
+                (true, &quoted[..end], quoted.get(end + 1..).unwrap_or(""))
+            } else {
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let (negated, word) = negation(&rest[..end]);
+                (negated, word, &rest[end..])
+            };
+            rest = after.trim_start();
+            if word == "NOT" && !negated {
+                not = true;
+                continue;
+            }
+            let word = word.trim().to_lowercase();
+            if word.is_empty() {
+                continue;
+            }
+            if negated || std::mem::take(&mut not) {
+                search.excluded.push(word);
+            } else {
+                search.words.push(word);
+            }
+        }
+        search
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty() && self.excluded.is_empty()
+    }
+
+    /// Whether `haystack` has every word and none of the excluded ones, ignoring case.
+    pub fn matches(&self, haystack: &str) -> bool {
+        let haystack = haystack.to_lowercase();
+        self.words
+            .iter()
+            .all(|word| haystack.contains(word.as_str()))
+            && !self
+                .excluded
+                .iter()
+                .any(|word| haystack.contains(word.as_str()))
     }
 }
 
@@ -112,8 +193,21 @@ impl Filters {
     pub fn values<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         self.pills
             .iter()
-            .filter(move |filter| filter.key == key)
+            .filter(move |filter| filter.key == key && !filter.negated)
             .map(|filter| filter.value.as_str())
+    }
+
+    /// The values `key` mustn't have.
+    pub fn excluded<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.pills
+            .iter()
+            .filter(move |filter| filter.key == key && filter.negated)
+            .map(|filter| filter.value.as_str())
+    }
+
+    /// The text to search for, read.
+    pub fn search(&self) -> Search {
+        Search::parse(&self.text)
     }
 
     pub fn has(&self, filter: &Filter) -> bool {
@@ -153,14 +247,22 @@ impl Filters {
     }
 }
 
-/// A pill's id, which names its filter whatever its label says: `repo:phin-tech/redpen`.
+/// A pill's id, which names its filter whatever its label says: `repo:phin-tech/redpen`, `-label:wip`.
 pub fn token_id(filter: &Filter) -> String {
-    format!("{}:{}", filter.key, filter.value)
+    let not = if filter.negated { "-" } else { "" };
+    format!("{not}{}:{}", filter.key, filter.value)
 }
 
 pub fn from_token_id(id: &str) -> Option<Filter> {
+    let (negated, id) = match id.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, id),
+    };
     let (key, value) = id.split_once(':')?;
-    Some(Filter::new(key, value))
+    Some(Filter {
+        negated,
+        ..Filter::new(key, value)
+    })
 }
 
 /// The kind a word names, and the value after its colon or sigil.
@@ -189,31 +291,42 @@ pub fn word_start(before_cursor: &str, tokens_end: usize) -> usize {
 pub enum Typing<'a, 'k> {
     /// The start of a kind's key.
     Key(&'a str),
-    /// The start of a value for a kind.
-    Value(&'k Kind, &'a str),
+    /// The start of a value for a kind, and whether it's one to leave out.
+    Value(&'k Kind, &'a str, bool),
 }
 
 pub fn typing<'a, 'k>(word: &'a str, kinds: &'k [Kind]) -> Typing<'a, 'k> {
-    match named(word, kinds) {
-        Some((kind, value)) => Typing::Value(kind, value),
-        None => Typing::Key(word),
+    let (negated, bare) = negation(word);
+    match named(bare, kinds) {
+        Some((kind, value)) => Typing::Value(kind, value, negated),
+        None => Typing::Key(bare),
     }
 }
 
 /// One part of what was typed when Return was pressed.
 #[derive(Debug, PartialEq)]
 pub enum Part<'a, 'k> {
-    Filter(&'k Kind, &'a str),
+    /// A kind, the value typed, and whether it's one to leave out.
+    Filter(&'k Kind, &'a str, bool),
     Text(String),
 }
 
-/// `key:value` words become filters, and the rest, together, the text to search for.
+/// `key:value` words become filters (`-key:value`, `!key:value` or `NOT key:value` ones that leave things out),
+/// and the rest, together, the text to search for, which [`Search`] reads.
 pub fn parts<'a, 'k>(text: &'a str, kinds: &'k [Kind]) -> Vec<Part<'a, 'k>> {
     let mut found = vec![];
-    let mut words = vec![];
+    let mut words: Vec<&str> = vec![];
     for word in text.split_whitespace() {
-        match named(word, kinds) {
-            Some((kind, value)) if !value.is_empty() => found.push(Part::Filter(kind, value)),
+        let (negated, bare) = negation(word);
+        match named(bare, kinds) {
+            Some((kind, value)) if !value.is_empty() => {
+                // `NOT` before a filter belongs to it, not to the text.
+                let not = words.last() == Some(&"NOT");
+                if not {
+                    words.pop();
+                }
+                found.push(Part::Filter(kind, value, negated || not));
+            }
             _ => words.push(word),
         }
     }
@@ -286,7 +399,14 @@ mod tests {
     fn typing_is_a_key_until_its_colon() {
         let kinds = kinds();
         assert_eq!(typing("rep", &kinds), Typing::Key("rep"));
-        assert_eq!(typing("from:an", &kinds), Typing::Value(&kinds[1], "an"));
+        assert_eq!(
+            typing("from:an", &kinds),
+            Typing::Value(&kinds[1], "an", false)
+        );
+        assert_eq!(
+            typing("-from:an", &kinds),
+            Typing::Value(&kinds[1], "an", true)
+        );
     }
 
     #[test]
@@ -302,8 +422,8 @@ mod tests {
         assert_eq!(
             parts("fix repo:a/b the +bug  leak author:", &kinds),
             [
-                Part::Filter(&kinds[0], "a/b"),
-                Part::Filter(&kinds[2], "bug"),
+                Part::Filter(&kinds[0], "a/b", false),
+                Part::Filter(&kinds[2], "bug", false),
                 Part::Text("fix the leak author:".to_string()),
             ]
         );
@@ -352,5 +472,40 @@ mod tests {
         );
         filters.toggle(Filter::new("repo", "a/b"));
         assert_eq!(filters.values("repo").count(), 0);
+    }
+
+    #[test]
+    fn a_filter_can_leave_things_out() {
+        let kinds = kinds();
+        assert_eq!(
+            parts("-repo:a/b NOT +bug !author:bo keep NOT this", &kinds),
+            [
+                Part::Filter(&kinds[0], "a/b", true),
+                Part::Filter(&kinds[2], "bug", true),
+                Part::Filter(&kinds[1], "bo", true),
+                Part::Text("keep NOT this".to_string()),
+            ]
+        );
+        let not = Filter::not("label", "wip");
+        assert_eq!(token_id(&not), "-label:wip");
+        assert_eq!(from_token_id("-label:wip"), Some(not.clone()));
+        let filters = Filters {
+            pills: vec![Filter::new("label", "bug"), not],
+            text: String::new(),
+        };
+        assert_eq!(filters.values("label").collect::<Vec<_>>(), ["bug"]);
+        assert_eq!(filters.excluded("label").collect::<Vec<_>>(), ["wip"]);
+    }
+
+    #[test]
+    fn search_keeps_phrases_and_leaves_out_words() {
+        let search = Search::parse(r#"lease "audit log" -flaky NOT wip !"draft pr""#);
+        assert_eq!(search.words, ["lease", "audit log"]);
+        assert_eq!(search.excluded, ["flaky", "wip", "draft pr"]);
+        assert!(search.matches("Lease the Audit Log"));
+        assert!(!search.matches("lease the audit log, flaky"));
+        assert!(!search.matches("lease audit"));
+        assert!(Search::parse("  ").is_empty());
+        assert_eq!(Search::parse("- -x").words, ["-"]);
     }
 }

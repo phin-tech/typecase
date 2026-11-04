@@ -26,7 +26,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-pub use query::{Choice, Filter, Filters, Kind};
+pub use query::{Choice, Filter, Filters, Kind, Search};
 use query::{Part, TEXT, Typing};
 
 /// The most suggestions shown at once.
@@ -129,9 +129,10 @@ impl FilterBar {
             .into_iter()
             .find(|choice| choice.value == filter.value)
             .map_or_else(|| filter.value.clone(), |choice| choice.title);
+        let not = if filter.negated { "not " } else { "" };
         match self.kind(&filter.key).and_then(|kind| kind.sigil) {
-            Some(sigil) => format!("{sigil}{title}"),
-            None => format!("{}:{title}", filter.key),
+            Some(sigil) => format!("{not}{sigil}{title}"),
+            None => format!("{not}{}:{title}", filter.key),
         }
     }
 
@@ -204,13 +205,18 @@ impl FilterBar {
                     rest: format!("{}:", &kind.key[typed.len().min(kind.key.len())..]),
                 })
                 .collect(),
-            Typing::Value(kind, typed) => {
+            Typing::Value(kind, typed, negated) => {
                 let choices = self.choices(&kind.key, cx);
+                let make = |value: &str| Filter {
+                    negated,
+                    ..Filter::new(&kind.key, value)
+                };
+                let not = if negated { "not " } else { "" };
                 let mut found: Vec<Suggestion> = query::matching(typed, &choices)
                     .into_iter()
                     .map(|choice| Suggestion {
-                        label: choice.title.clone(),
-                        token: Some(query::token_id(&Filter::new(&kind.key, &choice.value))),
+                        label: format!("{not}{}", choice.title),
+                        token: Some(query::token_id(&make(&choice.value))),
                         rest: String::new(),
                     })
                     .collect();
@@ -221,8 +227,8 @@ impl FilterBar {
                     found.insert(
                         0,
                         Suggestion {
-                            label: format!("{}:{typed}", kind.key),
-                            token: Some(query::token_id(&Filter::new(&kind.key, typed))),
+                            label: format!("{not}{}:{typed}", kind.key),
+                            token: Some(query::token_id(&make(typed))),
                             rest: String::new(),
                         },
                     );
@@ -269,18 +275,22 @@ impl FilterBar {
         let mut unread = vec![];
         for part in query::parts(&plain, &self.kinds) {
             match part {
-                Part::Filter(kind, typed) => {
+                Part::Filter(kind, typed, negated) => {
                     let choices = self.choices(&kind.key, cx);
                     match query::resolve(kind, typed, &choices) {
                         Ok(value) => {
-                            let filter = Filter::new(&kind.key, value);
+                            let filter = Filter {
+                                negated,
+                                ..Filter::new(&kind.key, value)
+                            };
                             if !filters.has(&filter) {
                                 filters.pills.push(filter);
                             }
                         }
                         Err(why) => {
                             self.error = Some(why);
-                            unread.push(format!("{}:{typed}", kind.key));
+                            let not = if negated { "-" } else { "" };
+                            unread.push(format!("{not}{}:{typed}", kind.key));
                         }
                     }
                 }
@@ -342,7 +352,8 @@ impl FilterBar {
             } else {
                 title
             };
-            format!("{}:{shown}", filter.key)
+            let not = if filter.negated { "-" } else { "" };
+            format!("{not}{}:{shown}", filter.key)
         };
         let mut filters = self.filters.clone();
         if filter.key == TEXT {
@@ -663,6 +674,23 @@ mod tests {
         let filters = filters(&bar, cx);
         assert_eq!(filters.pills, [Filter::new("label", "bug")]);
         assert_eq!(filters.text, "flaky leases");
+    }
+
+    #[gpui_kit::test]
+    fn a_dash_makes_a_pill_that_leaves_things_out(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        cx.simulate_input("-repo:red");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("NOT +bug");
+        cx.simulate_keystrokes("escape enter");
+        cx.run_until_parked();
+        assert_eq!(
+            filters(&bar, cx).pills,
+            [
+                Filter::not("repo", "phin-tech/redpen"),
+                Filter::not("label", "bug")
+            ]
+        );
     }
 
     #[gpui_kit::test]
