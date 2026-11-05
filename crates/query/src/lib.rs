@@ -1,5 +1,7 @@
-//! Reading what's typed in a filter bar, free of UI so tests reach it. A word `key:value` (or `+value`, for a kind
-//! with that sigil) is a filter; every other word is text to search for.
+//! Reading what's typed in a filter bar, and writing it back, free of UI so an app's own reader can use it too. A
+//! word `key:value` (or `+value`, for a kind with that sigil, or a word a kind lists on its own, such as `open`) is a
+//! filter, `key:<value` and `key:>value` compare for an ordered kind, and every other word is text to search for.
+//! What a value means, such as which day `fri` is, stays the app's.
 
 /// One kind of filter an app offers: `repo:`, `author:`, `is:`…
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +16,12 @@ pub struct Kind {
     pub label: String,
     /// Whether any value will do, rather than only one of its choices.
     pub open: bool,
+    /// Whether its values can be compared, as `due:<fri` asks for before.
+    pub ordered: bool,
+    /// Values that are written alone, as `open` is for `is:open`.
+    pub words: Vec<String>,
+    /// Whether it takes every `key:value` whose key no other kind has, keeping that key.
+    pub any: bool,
 }
 
 impl Kind {
@@ -24,7 +32,32 @@ impl Kind {
             sigil: None,
             label: label.into(),
             open: false,
+            ordered: false,
+            words: vec![],
+            any: false,
         }
+    }
+
+    /// A kind for every `key:value` no other kind claims, such as a Field an app doesn't know by name. Its filters
+    /// keep the key that was typed, and take any value.
+    pub fn any(label: impl Into<String>) -> Kind {
+        Kind {
+            any: true,
+            open: true,
+            ..Kind::new("", label)
+        }
+    }
+
+    /// Lets its values be compared: `key:<value` and `key:>value`.
+    pub fn ordered(mut self) -> Kind {
+        self.ordered = true;
+        self
+    }
+
+    /// Values that are written alone: `open` means `is:open` when `is` lists it.
+    pub fn words<S: Into<String>>(mut self, words: impl IntoIterator<Item = S>) -> Kind {
+        self.words.extend(words.into_iter().map(Into::into));
+        self
     }
 
     pub fn alias(mut self, alias: impl Into<String>) -> Kind {
@@ -77,12 +110,43 @@ impl Choice {
     }
 }
 
-/// One filter: a kind's key and the value it's set to, or with `negated`, the value it mustn't be.
+/// How a filter's value is compared: equal to it, or before or after it for an ordered kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Op {
+    #[default]
+    Is,
+    Before,
+    After,
+}
+
+impl Op {
+    /// What's written between the colon and the value.
+    pub fn sign(self) -> &'static str {
+        match self {
+            Op::Is => "",
+            Op::Before => "<",
+            Op::After => ">",
+        }
+    }
+
+    /// The comparison `value` starts with, and the rest of it.
+    pub fn split(value: &str) -> (Op, &str) {
+        match value.as_bytes().first() {
+            Some(b'<') => (Op::Before, &value[1..]),
+            Some(b'>') => (Op::After, &value[1..]),
+            _ => (Op::Is, value),
+        }
+    }
+}
+
+/// One filter: a kind's key and the value it's set to, or with `negated`, the value it mustn't be. `op` compares
+/// for an ordered kind; the value stays as written, so `fri` means whichever Friday is next when the app reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Filter {
     pub key: String,
     pub value: String,
     pub negated: bool,
+    pub op: Op,
 }
 
 impl Filter {
@@ -91,6 +155,15 @@ impl Filter {
             key: key.into(),
             value: value.into(),
             negated: false,
+            op: Op::Is,
+        }
+    }
+
+    /// A filter comparing with `value`: `due:<fri`.
+    pub fn compared(key: impl Into<String>, op: Op, value: impl Into<String>) -> Filter {
+        Filter {
+            op,
+            ..Filter::new(key, value)
         }
     }
 
@@ -242,7 +315,12 @@ impl Filters {
             .iter()
             .map(|filter| {
                 let not = if filter.negated { "-" } else { "" };
-                format!("{not}{}:{}", filter.key, quoted(&filter.value))
+                format!(
+                    "{not}{}:{}{}",
+                    filter.key,
+                    filter.op.sign(),
+                    quoted(&filter.value)
+                )
             })
             .collect();
         if !self.text.is_empty() {
@@ -257,10 +335,17 @@ impl Filters {
         let mut filters = Filters::default();
         for part in parts(text, kinds) {
             match part {
-                Part::Filter(kind, value, negated) => {
+                Part::Filter {
+                    key,
+                    value,
+                    op,
+                    negated,
+                    ..
+                } => {
                     let filter = Filter {
                         negated,
-                        ..Filter::new(&kind.key, value)
+                        op,
+                        ..Filter::new(key, value)
                     };
                     if !filters.has(&filter) {
                         filters.pills.push(filter);
@@ -286,10 +371,15 @@ impl Filters {
     }
 }
 
-/// A pill's id, which names its filter whatever its label says: `repo:phin-tech/redpen`, `-label:wip`.
+/// A pill's id, which names its filter whatever its label says: `repo:phin-tech/redpen`, `-label:wip`, `due:<fri`.
+/// A value that's equal but starts with a sign is marked `=`, so it reads back as itself.
 pub fn token_id(filter: &Filter) -> String {
     let not = if filter.negated { "-" } else { "" };
-    format!("{not}{}:{}", filter.key, filter.value)
+    let sign = match filter.op {
+        Op::Is if filter.value.starts_with(['<', '>', '=']) => "=",
+        op => op.sign(),
+    };
+    format!("{not}{}:{sign}{}", filter.key, filter.value)
 }
 
 pub fn from_token_id(id: &str) -> Option<Filter> {
@@ -298,23 +388,47 @@ pub fn from_token_id(id: &str) -> Option<Filter> {
         None => (false, id),
     };
     let (key, value) = id.split_once(':')?;
+    let (op, value) = match value.strip_prefix('=') {
+        Some(value) => (Op::Is, value),
+        None => Op::split(value),
+    };
     Some(Filter {
         negated,
+        op,
         ..Filter::new(key, value)
     })
 }
 
-/// The kind a word names, and the value after its colon or sigil.
-pub fn named<'a, 'k>(word: &'a str, kinds: &'k [Kind]) -> Option<(&'k Kind, &'a str)> {
+/// Whether `name` could be a key a person typed: lowercase letters, digits, `-` and `_`, from a letter.
+fn is_key(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+/// The kind a word names, the key its filter has, and the value after its colon or sigil, or the word itself when
+/// a kind lists it to stand alone. A key no kind has goes to the kind that takes [`Kind::any`], unless what follows
+/// its colon starts `//`, as a link's does.
+pub fn named<'a, 'k>(word: &'a str, kinds: &'k [Kind]) -> Option<(&'k Kind, String, &'a str)> {
     let mut chars = word.chars();
     if let Some(first) = chars.next()
         && let Some(kind) = kinds.iter().find(|kind| kind.sigil == Some(first))
     {
-        return Some((kind, chars.as_str()));
+        return Some((kind, kind.key.clone(), chars.as_str()));
+    }
+    if let Some(kind) = kinds.iter().find(|kind| {
+        kind.words
+            .iter()
+            .any(|alone| alone.eq_ignore_ascii_case(word))
+    }) {
+        return Some((kind, kind.key.clone(), word));
     }
     let (name, value) = word.split_once(':')?;
-    let kind = kinds.iter().find(|kind| kind.named(name))?;
-    Some((kind, value))
+    if let Some(kind) = kinds.iter().find(|kind| !kind.any && kind.named(name)) {
+        return Some((kind, kind.key.clone(), value));
+    }
+    let any = kinds.iter().find(|kind| kind.any)?;
+    (is_key(name) && !value.starts_with("//")).then(|| (any, name.to_string(), value))
 }
 
 /// The word under the cursor, which starts at this byte of the text before it, never inside a pill.
@@ -330,14 +444,14 @@ pub fn word_start(before_cursor: &str, tokens_end: usize) -> usize {
 pub enum Typing<'a, 'k> {
     /// The start of a kind's key.
     Key(&'a str),
-    /// The start of a value for a kind, and whether it's one to leave out.
-    Value(&'k Kind, &'a str, bool),
+    /// The start of a value for a kind, under a key, and whether it's one to leave out.
+    Value(&'k Kind, String, &'a str, bool),
 }
 
 pub fn typing<'a, 'k>(word: &'a str, kinds: &'k [Kind]) -> Typing<'a, 'k> {
     let (negated, bare) = negation(word);
     match named(bare, kinds) {
-        Some((kind, value)) => Typing::Value(kind, value, negated),
+        Some((kind, key, value)) => Typing::Value(kind, key, value, negated),
         None => Typing::Key(bare),
     }
 }
@@ -345,8 +459,14 @@ pub fn typing<'a, 'k>(word: &'a str, kinds: &'k [Kind]) -> Typing<'a, 'k> {
 /// One part of what was typed when Return was pressed.
 #[derive(Debug, PartialEq)]
 pub enum Part<'a, 'k> {
-    /// A kind, the value typed, and whether it's one to leave out.
-    Filter(&'k Kind, &'a str, bool),
+    /// A filter: its kind and key, the value typed, how it compares, and whether it's one to leave out.
+    Filter {
+        kind: &'k Kind,
+        key: String,
+        value: &'a str,
+        op: Op,
+        negated: bool,
+    },
     Text(String),
 }
 
@@ -390,20 +510,31 @@ pub fn parts<'a, 'k>(text: &'a str, kinds: &'k [Kind]) -> Vec<Part<'a, 'k>> {
     let mut words: Vec<&str> = vec![];
     for word in self::words(text) {
         let (negated, bare) = negation(word);
-        let named = named(bare, kinds).map(|(kind, value)| {
+        let named = named(bare, kinds).map(|(kind, key, value)| {
+            let (op, value) = if kind.ordered {
+                Op::split(value)
+            } else {
+                (Op::Is, value)
+            };
             let value = value
                 .strip_prefix('"')
                 .map_or(value, |inner| inner.strip_suffix('"').unwrap_or(inner));
-            (kind, value)
+            (kind, key, value, op)
         });
         match named {
-            Some((kind, value)) if !value.is_empty() => {
+            Some((kind, key, value, op)) if !value.is_empty() => {
                 // `NOT` before a filter belongs to it, not to the text.
                 let not = words.last() == Some(&"NOT");
                 if not {
                     words.pop();
                 }
-                found.push(Part::Filter(kind, value, negated || not));
+                found.push(Part::Filter {
+                    kind,
+                    key,
+                    value,
+                    op,
+                    negated: negated || not,
+                });
             }
             _ => words.push(word),
         }
@@ -446,6 +577,17 @@ pub fn matching<'c>(typed: &str, choices: &'c [Choice]) -> Vec<&'c Choice> {
 mod tests {
     use super::*;
 
+    /// What `parts` gives for a kind's filter, equal and under its own key.
+    fn plain<'a, 'k>(kind: &'k Kind, value: &'a str, negated: bool) -> Part<'a, 'k> {
+        Part::Filter {
+            kind,
+            key: kind.key.clone(),
+            value,
+            op: Op::Is,
+            negated,
+        }
+    }
+
     fn kinds() -> Vec<Kind> {
         vec![
             Kind::new("repo", "Repository").alias("in"),
@@ -458,15 +600,15 @@ mod tests {
     fn a_word_names_a_kind_by_its_key_an_alias_or_its_sigil() {
         let kinds = kinds();
         assert_eq!(
-            named("repo:a/b", &kinds).map(|(k, v)| (k.key.as_str(), v)),
+            named("repo:a/b", &kinds).map(|(k, _, v)| (k.key.as_str(), v)),
             Some(("repo", "a/b"))
         );
         assert_eq!(
-            named("IN:a/b", &kinds).map(|(k, v)| (k.key.as_str(), v)),
+            named("IN:a/b", &kinds).map(|(k, _, v)| (k.key.as_str(), v)),
             Some(("repo", "a/b"))
         );
         assert_eq!(
-            named("+bug", &kinds).map(|(k, v)| (k.key.as_str(), v)),
+            named("+bug", &kinds).map(|(k, _, v)| (k.key.as_str(), v)),
             Some(("label", "bug"))
         );
         assert_eq!(named("nope:x", &kinds), None);
@@ -479,11 +621,11 @@ mod tests {
         assert_eq!(typing("rep", &kinds), Typing::Key("rep"));
         assert_eq!(
             typing("from:an", &kinds),
-            Typing::Value(&kinds[1], "an", false)
+            Typing::Value(&kinds[1], "author".to_string(), "an", false)
         );
         assert_eq!(
             typing("-from:an", &kinds),
-            Typing::Value(&kinds[1], "an", true)
+            Typing::Value(&kinds[1], "author".to_string(), "an", true)
         );
     }
 
@@ -500,8 +642,8 @@ mod tests {
         assert_eq!(
             parts("fix repo:a/b the +bug  leak author:", &kinds),
             [
-                Part::Filter(&kinds[0], "a/b", false),
-                Part::Filter(&kinds[2], "bug", false),
+                plain(&kinds[0], "a/b", false),
+                plain(&kinds[2], "bug", false),
                 Part::Text("fix the leak author:".to_string()),
             ]
         );
@@ -558,9 +700,9 @@ mod tests {
         assert_eq!(
             parts("-repo:a/b NOT +bug !author:bo keep NOT this", &kinds),
             [
-                Part::Filter(&kinds[0], "a/b", true),
-                Part::Filter(&kinds[2], "bug", true),
-                Part::Filter(&kinds[1], "bo", true),
+                plain(&kinds[0], "a/b", true),
+                plain(&kinds[2], "bug", true),
+                plain(&kinds[1], "bo", true),
                 Part::Text("keep NOT this".to_string()),
             ]
         );
@@ -584,8 +726,8 @@ mod tests {
                 &kinds
             ),
             [
-                Part::Filter(&kinds[2], "good first issue", false),
-                Part::Filter(&kinds[2], "won't fix", true),
+                plain(&kinds[2], "good first issue", false),
+                plain(&kinds[2], "won't fix", true),
                 Part::Text(r#""a phrase" x"#.to_string()),
             ]
         );
@@ -629,5 +771,119 @@ mod tests {
         assert!(!search.matches("lease audit"));
         assert!(Search::parse("  ").is_empty());
         assert_eq!(Search::parse("- -x").words, ["-"]);
+    }
+
+    /// The kinds an app like Microfiche reads its Queries with.
+    fn notes() -> Vec<Kind> {
+        vec![
+            Kind::new("tag", "Tag").sigil('+').open(),
+            Kind::new("due", "Due").ordered().open(),
+            Kind::new("is", "State").words(["open", "overdue", "done"]),
+            Kind::any("Field"),
+        ]
+    }
+
+    #[test]
+    fn an_ordered_kind_compares_and_keeps_the_value_as_written() {
+        let kinds = notes();
+        assert_eq!(
+            parts("due:<fri due:>+1w due:2026-11-14", &kinds),
+            [
+                Part::Filter {
+                    kind: &kinds[1],
+                    key: "due".to_string(),
+                    value: "fri",
+                    op: Op::Before,
+                    negated: false
+                },
+                Part::Filter {
+                    kind: &kinds[1],
+                    key: "due".to_string(),
+                    value: "+1w",
+                    op: Op::After,
+                    negated: false
+                },
+                plain(&kinds[1], "2026-11-14", false),
+            ]
+        );
+        // A kind that isn't ordered takes the sign as part of its value.
+        assert_eq!(parts("+<b", &kinds), [plain(&kinds[0], "<b", false)]);
+    }
+
+    #[test]
+    fn a_word_a_kind_lists_is_a_filter_on_its_own() {
+        let kinds = notes();
+        assert_eq!(
+            parts("overdue -done opener", &kinds),
+            [
+                plain(&kinds[2], "overdue", false),
+                plain(&kinds[2], "done", true),
+                Part::Text("opener".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_key_no_kind_has_goes_to_the_kind_for_any_keeping_its_key() {
+        let kinds = notes();
+        assert_eq!(
+            parts("area:ops -team:web https://example.com Note:x", &kinds),
+            [
+                Part::Filter {
+                    kind: &kinds[3],
+                    key: "area".to_string(),
+                    value: "ops",
+                    op: Op::Is,
+                    negated: false
+                },
+                Part::Filter {
+                    kind: &kinds[3],
+                    key: "team".to_string(),
+                    value: "web",
+                    op: Op::Is,
+                    negated: true
+                },
+                Part::Text("https://example.com Note:x".to_string()),
+            ]
+        );
+        // Without one, an unknown key is text as before.
+        assert_eq!(
+            parts("area:ops", &self::kinds()),
+            [Part::Text("area:ops".to_string())]
+        );
+    }
+
+    #[test]
+    fn comparisons_words_and_any_key_are_written_back_as_they_read() {
+        let kinds = notes();
+        let text = "-due:<fri overdue area:ops +home pay rent";
+        let filters = Filters::from_query(text, &kinds);
+        assert_eq!(
+            filters.pills,
+            [
+                Filter {
+                    negated: true,
+                    ..Filter::compared("due", Op::Before, "fri")
+                },
+                Filter::new("is", "overdue"),
+                Filter::new("area", "ops"),
+                Filter::new("tag", "home"),
+            ]
+        );
+        assert_eq!(filters.text, "pay rent");
+        let written = filters.query();
+        assert_eq!(written, "-due:<fri is:overdue area:ops tag:home pay rent");
+        assert_eq!(Filters::from_query(&written, &kinds), filters);
+    }
+
+    #[test]
+    fn a_pills_id_keeps_its_comparison_and_a_value_that_starts_with_a_sign() {
+        for filter in [
+            Filter::compared("due", Op::After, "today"),
+            Filter::new("tag", "<b"),
+            Filter::not("due", "=x"),
+        ] {
+            assert_eq!(from_token_id(&token_id(&filter)), Some(filter));
+        }
     }
 }

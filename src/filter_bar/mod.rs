@@ -8,7 +8,7 @@
 //! move through them; Escape closes them, and with none open, says [`FilterBarEvent::Dismissed`] so the app can put
 //! focus back where it was.
 
-pub mod query;
+pub use typecase_query as query;
 
 use std::rc::Rc;
 
@@ -26,7 +26,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-pub use query::{Choice, Filter, Filters, Kind, Search};
+pub use query::{Choice, Filter, Filters, Kind, Op, Search};
 use query::{Part, TEXT, Typing};
 
 /// The most suggestions shown at once.
@@ -130,9 +130,14 @@ impl FilterBar {
             .find(|choice| choice.value == filter.value)
             .map_or_else(|| filter.value.clone(), |choice| choice.title);
         let not = if filter.negated { "not " } else { "" };
-        match self.kind(&filter.key).and_then(|kind| kind.sigil) {
-            Some(sigil) => format!("{not}{sigil}{title}"),
-            None => format!("{not}{}:{title}", filter.key),
+        let kind = self.kind(&filter.key);
+        if kind.is_some_and(|kind| kind.words.contains(&filter.value)) {
+            return format!("{not}{title}");
+        }
+        let sign = filter.op.sign();
+        match kind.and_then(|kind| kind.sigil) {
+            Some(sigil) if filter.op == query::Op::Is => format!("{not}{sigil}{title}"),
+            _ => format!("{not}{}:{sign}{title}", filter.key),
         }
     }
 
@@ -195,21 +200,47 @@ impl FilterBar {
             return None;
         }
         let mut found: Vec<Suggestion> = match query::typing(word, &self.kinds) {
-            Typing::Key(typed) => self
-                .kinds
-                .iter()
-                .filter(|kind| kind.key.starts_with(&typed.to_lowercase()))
-                .map(|kind| Suggestion {
-                    label: format!("{}:  {}", kind.key, kind.label),
-                    token: None,
-                    rest: format!("{}:", &kind.key[typed.len().min(kind.key.len())..]),
-                })
-                .collect(),
-            Typing::Value(kind, typed, negated) => {
-                let choices = self.choices(&kind.key, cx);
+            Typing::Key(typed) => {
+                let typed = typed.to_lowercase();
+                // `typing` has taken off any `-`, which a word on its own keeps.
+                let negated = query::negation(word).0;
+                let bare = typed.as_str();
+                let not = if negated { "not " } else { "" };
+                let alone = self.kinds.iter().flat_map(|kind| {
+                    kind.words
+                        .iter()
+                        .filter(|word| word.starts_with(bare))
+                        .map(move |word| Suggestion {
+                            label: format!("{not}{word}"),
+                            token: Some(query::token_id(&Filter {
+                                negated,
+                                ..Filter::new(&kind.key, word)
+                            })),
+                            rest: String::new(),
+                        })
+                });
+                let keys = self
+                    .kinds
+                    .iter()
+                    .filter(|kind| !kind.any && kind.key.starts_with(&typed))
+                    .map(|kind| Suggestion {
+                        label: format!("{}:  {}", kind.key, kind.label),
+                        token: None,
+                        rest: format!("{}:", &kind.key[typed.len().min(kind.key.len())..]),
+                    });
+                alone.chain(keys).collect()
+            }
+            Typing::Value(kind, key, typed, negated) => {
+                let choices = self.choices(&key, cx);
+                let (op, typed) = if kind.ordered {
+                    query::Op::split(typed)
+                } else {
+                    (query::Op::Is, typed)
+                };
                 let make = |value: &str| Filter {
                     negated,
-                    ..Filter::new(&kind.key, value)
+                    op,
+                    ..Filter::new(&key, value)
                 };
                 let not = if negated { "not " } else { "" };
                 let mut found: Vec<Suggestion> = query::matching(typed, &choices)
@@ -227,7 +258,7 @@ impl FilterBar {
                     found.insert(
                         0,
                         Suggestion {
-                            label: format!("{not}{}:{typed}", kind.key),
+                            label: format!("{not}{key}:{}{typed}", op.sign()),
                             token: Some(query::token_id(&make(typed))),
                             rest: String::new(),
                         },
@@ -275,13 +306,30 @@ impl FilterBar {
         let mut unread = vec![];
         for part in query::parts(&plain, &self.kinds) {
             match part {
-                Part::Filter(kind, typed, negated) => {
-                    let choices = self.choices(&kind.key, cx);
-                    match query::resolve(kind, typed, &choices) {
+                Part::Filter {
+                    kind,
+                    key,
+                    value: typed,
+                    op,
+                    negated,
+                } => {
+                    let choices = self.choices(&key, cx);
+                    // A word that stands alone is its own value.
+                    let resolved = if kind
+                        .words
+                        .iter()
+                        .any(|word| word.eq_ignore_ascii_case(typed))
+                    {
+                        Ok(typed.to_lowercase())
+                    } else {
+                        query::resolve(kind, typed, &choices)
+                    };
+                    match resolved {
                         Ok(value) => {
                             let filter = Filter {
                                 negated,
-                                ..Filter::new(&kind.key, value)
+                                op,
+                                ..Filter::new(&key, value)
                             };
                             if !filters.has(&filter) {
                                 filters.pills.push(filter);
@@ -290,7 +338,11 @@ impl FilterBar {
                         Err(why) => {
                             self.error = Some(why);
                             let not = if negated { "-" } else { "" };
-                            unread.push(format!("{not}{}:{}", kind.key, query::quoted(typed)));
+                            unread.push(format!(
+                                "{not}{key}:{}{}",
+                                op.sign(),
+                                query::quoted(typed)
+                            ));
                         }
                     }
                 }
@@ -353,7 +405,10 @@ impl FilterBar {
                 title
             };
             let not = if filter.negated { "-" } else { "" };
-            format!("{not}{}:{shown}", filter.key)
+            match self.kind(&filter.key) {
+                Some(kind) if kind.words.contains(&filter.value) => format!("{not}{shown}"),
+                _ => format!("{not}{}:{}{shown}", filter.key, filter.op.sign()),
+            }
         };
         let mut filters = self.filters.clone();
         if filter.key == TEXT {
@@ -568,6 +623,7 @@ mod tests {
         AppContext as _, Context, Entity, Focusable as _, TestAppContext, VisualTestContext,
     };
 
+    use super::query::Op;
     use super::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind};
 
     fn kinds() -> Vec<Kind> {
@@ -575,6 +631,9 @@ mod tests {
             Kind::new("repo", "Repository"),
             Kind::new("author", "Author").open(),
             Kind::new("label", "Label").sigil('+'),
+            Kind::new("due", "Due").ordered().open(),
+            Kind::new("is", "State").words(["open", "overdue"]),
+            Kind::any("Field"),
         ]
     }
 
@@ -635,6 +694,34 @@ mod tests {
             [Filter::new("repo", "phin-tech/redpen")]
         );
         assert_eq!(said.borrow().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn comparisons_words_on_their_own_and_any_key_become_pills(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        cx.simulate_input("due:<fri overdue area:ops rent");
+        cx.simulate_keystrokes("escape enter");
+        cx.run_until_parked();
+        let filters = filters(&bar, cx);
+        assert_eq!(
+            filters.pills,
+            [
+                Filter::compared("due", Op::Before, "fri"),
+                Filter::new("is", "overdue"),
+                Filter::new("area", "ops"),
+            ]
+        );
+        assert_eq!(filters.text, "rent");
+        assert_eq!(filters.query(), "due:<fri is:overdue area:ops rent");
+    }
+
+    #[gpui_kit::test]
+    fn a_word_on_its_own_is_suggested_and_keeps_its_minus(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        cx.simulate_input("-over");
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        assert_eq!(filters(&bar, cx).pills, [Filter::not("is", "overdue")]);
     }
 
     #[gpui_kit::test]

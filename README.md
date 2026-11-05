@@ -18,6 +18,12 @@ A search box whose filters are pills, from Twisted Pair's Stream filter, made ge
 - `Filters::query()` writes the filters as that text, and `Filters::from_query(text, &kinds)` reads it back, for an
   app that saves searches. `FilterBar::set_filters` shows them.
 - Click a pill to turn it back into words. Escape closes the suggestions, or with none open, says `Dismissed`.
+- An `.ordered()` kind compares: `due:<fri` and `due:>today` are pills with `Op::Before` and `Op::After`. The value
+  stays as written, so a saved `due:<fri` means whichever Friday is next when the app reads it.
+- A kind can list `.words([...])` that stand alone: with `is` listing `open`, typing `open` is the pill `is:open`, and
+  the words are suggested as they're typed.
+- `Kind::any("Field")` takes every `key:value` whose key no other kind has, and keeps that key, for an app whose
+  filters include names it can't list ahead of time. A `//` after the colon stays text, as a link's does.
 
 ```rust
 use typecase::{Choice, FilterBar, FilterBarEvent, Kind};
@@ -36,6 +42,9 @@ cx.subscribe(&bar, |this, _, event: &FilterBarEvent, cx| match event {
 })
 .detach();
 ```
+
+The reading, with none of the bar, is `typecase-query`, which has no UI dependency, so an app's own Query reader can
+use it and read text the way its bar does: Microfiche's Queries are read this way.
 
 What the filters mean is the app's: the bar only says which are set. `Filters::values("repo")` gives a kind's
 values; within a kind they usually mean any of them, and across kinds, all.
@@ -68,8 +77,9 @@ let panel = leader.menu().map(|menu| which_key(&menu, Placement::Bottom, cx));
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.5.0" }
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.5.0" } # headless
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.6.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.6.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.6.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

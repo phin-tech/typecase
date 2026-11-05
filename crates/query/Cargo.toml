@@ -1,0 +1,10 @@
+[package]
+name = "typecase-query"
+description = "Reading and writing a filter bar's text: filters, comparisons and words to search for, with no UI dependency."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
