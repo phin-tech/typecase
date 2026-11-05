@@ -77,9 +77,9 @@ let panel = leader.menu().map(|menu| which_key(&menu, Placement::Bottom, cx));
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.6.0" }
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.6.0" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.6.0" } # headless
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.7.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.7.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.7.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

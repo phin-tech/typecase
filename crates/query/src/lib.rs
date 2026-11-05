@@ -480,7 +480,16 @@ pub fn quoted(value: &str) -> String {
 }
 
 /// The words of `text`, split at spaces outside quotes, so `label:"good first issue"` and `"a phrase"` are one each.
-fn words(text: &str) -> Vec<&str> {
+pub fn words(text: &str) -> Vec<&str> {
+    let (mut found, last) = typed_words(text);
+    found.extend(Some(last).filter(|last| !last.is_empty()));
+    found
+}
+
+/// The words of `text` as someone types them: those finished, with a space after them outside quotes, and the one
+/// still being typed, which is empty after a space. A word with a quote left open is still being typed, spaces and
+/// all, so a box can show `due:"10pm fri` as one word until its quote closes.
+pub fn typed_words(text: &str) -> (Vec<&str>, &str) {
     let mut found = vec![];
     let mut start = None;
     let mut in_quotes = false;
@@ -496,10 +505,7 @@ fn words(text: &str) -> Vec<&str> {
             start = Some(at);
         }
     }
-    if let Some(from) = start {
-        found.push(&text[from..]);
-    }
-    found
+    (found, start.map_or("", |from| &text[from..]))
 }
 
 /// `key:value` words become filters (`-key:value`, `!key:value` or `NOT key:value` ones that leave things out),
@@ -781,6 +787,19 @@ mod tests {
             Kind::new("is", "State").words(["open", "overdue", "done"]),
             Kind::any("Field"),
         ]
+    }
+
+    #[test]
+    fn words_being_typed_keep_an_open_quote_together() {
+        assert_eq!(
+            typed_words("todos due:\"10pm fri"),
+            (vec!["todos"], "due:\"10pm fri")
+        );
+        assert_eq!(
+            typed_words("todos due:\"10pm fri\" "),
+            (vec!["todos", "due:\"10pm fri\""], "")
+        );
+        assert_eq!(words(" a  \"b c\" d"), ["a", "\"b c\"", "d"]);
     }
 
     #[test]
