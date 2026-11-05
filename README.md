@@ -65,14 +65,17 @@ let panel = leader.menu().map(|menu| which_key(&menu, Placement::Bottom, cx));
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.3.0" }
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.3.0" } # headless
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.4.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.4.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to
 a checkout of Typecase, `typecase = { path = "../typecase" }` works too, and is quicker to change both at once.
 
-`just check` runs formatting, clippy and the tests.
+Typecase also carries a patched `gpui-base` that apps take from the same tag, with one `[patch.crates-io]` line.
+It changes nothing an app doesn't ask for; [vendor/README.md](vendor/README.md) says what it adds and how to use it.
+
+`just check` runs formatting, clippy and the tests. `just check-vendor` runs the patch's own tests.
 
 ## Theme
 

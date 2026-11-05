@@ -8,9 +8,11 @@ license.workspace = true
 
 [workspace]
 members = ["crates/*"]
+# The patched gpui-base is its own package, used through the patch below, as apps use it.
+exclude = ["vendor"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -22,7 +24,7 @@ dbg_macro = "warn"
 todo = "warn"
 
 [dependencies]
-typecase-leader = { path = "crates/leader", version = "0.3.0" }
+typecase-leader = { path = "crates/leader", version = "0.4.0" }
 # The same pinned GPUI snapshot as the apps that use it; bump them together.
 gpui-kit = "=0.9.0"
 
@@ -36,3 +38,7 @@ workspace = true
 gpui-pre = { opt-level = 3 }
 gpui-pre-platform = { opt-level = 3 }
 gpui-pre-macos = { opt-level = 3 }
+
+# Typecase builds and tests against the same patched gpui-base its apps use. See vendor/README.md.
+[patch.crates-io]
+gpui-base = { path = "vendor/gpui-base" }

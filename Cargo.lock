@@ -2186,8 +2186,6 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cff6377e30f0c857681662e7edc7286bf30f5606033390401b0706d7bd930833"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -7291,7 +7289,7 @@ dependencies = [
 
 [[package]]
 name = "typecase"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "gpui-kit",
  "typecase-leader",
@@ -7299,7 +7297,7 @@ dependencies = [
 
 [[package]]
 name = "typecase-leader"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "typenum"
