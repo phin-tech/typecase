@@ -180,6 +180,29 @@ impl Moment {
 }
 
 impl Moment {
+    /// The time on this machine's clock, to the minute, in its own time zone.
+    #[cfg(feature = "clock")]
+    pub fn now() -> Self {
+        let now = chrono::Local::now().format("%Y-%m-%dT%H:%M").to_string();
+        Self::parse(&now).expect("the clock writes a valid date")
+    }
+
+    /// Short enough for a chip or a line of a list: `Fri Nov 6`, or `Fri Nov 6 15:00`.
+    pub fn short(self) -> String {
+        const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        let month = month_name(self.month);
+        let day = format!(
+            "{} {} {}",
+            DAYS[self.weekday() as usize],
+            &month[..3],
+            self.day
+        );
+        match self.time {
+            Some((hour, minute)) => format!("{day} {hour:02}:{minute:02}"),
+            None => day,
+        }
+    }
+
     /// One Repeat on: moved by an interval like `2w`, keeping any time it has. `None` if the
     /// interval isn't one, as [`is_interval`] says, or the result can't be written.
     pub fn after(self, interval: &str) -> Option<Self> {
@@ -401,6 +424,19 @@ fn parse_phrase(tokens: &[&str], now: Moment) -> Option<Moment> {
     }
 }
 
+/// The most words a date can take, as in `in two weeks at 3pm`.
+const LONGEST_DATE: usize = 6;
+
+/// The date at the start of `words`, taking as many of them as still read as one, and how
+/// many it took. For dates inside other text, as in `Pay rent fri 3pm +home`, read from
+/// where one might start.
+pub fn leading_date(words: &[&str], now: Moment) -> Option<(Moment, usize)> {
+    (1..=words.len().min(LONGEST_DATE)).rev().find_map(|count| {
+        let date = resolve_date(&words[..count].join(" "), now, now)?;
+        Some((date, count))
+    })
+}
+
 /// Works out the date someone typed, in the shorthand of Org's date prompt, or `None` if it
 /// isn't one yet. Nothing, or only a time, keeps `base`; everything else is from today. A
 /// name or a bare day means the next one, so `fri`, `14` and `nov 15` never land in the past.
@@ -554,6 +590,29 @@ mod tests {
             assert_eq!(resolve(input).unwrap(), expected, "{input}");
         }
         assert_eq!(resolve("+2x"), None);
+    }
+
+    #[test]
+    fn a_short_date_names_the_day() {
+        assert_eq!(moment("2026-11-06").short(), "Fri Nov 6");
+        assert_eq!(moment("2026-11-06T09:05").short(), "Fri Nov 6 09:05");
+    }
+
+    #[test]
+    fn a_leading_date_takes_as_many_words_as_still_read_as_one() {
+        let now = moment(NOW);
+        let words = ["fri", "3pm", "+home", "rent"];
+        assert_eq!(
+            leading_date(&words, now),
+            Some((moment("2026-11-06T15:00"), 2))
+        );
+        let words = ["in", "two", "weeks", "at", "3pm", "rent"];
+        assert_eq!(
+            leading_date(&words, now),
+            Some((moment("2026-11-14T15:00"), 5))
+        );
+        assert_eq!(leading_date(&["rent", "fri"], now), None);
+        assert_eq!(leading_date(&[], now), None);
     }
 
     #[test]

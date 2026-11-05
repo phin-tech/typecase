@@ -98,13 +98,36 @@ only a time, keeps the `base` passed in, so an app can change just the time of a
 
 `is_interval` and `Moment::after` are for Repeats: `1d`, `2w`, `1m`, `1y`.
 
+`leading_date(words, now)` finds a date at the start of some words and says how many it took, for dates inside other
+text, as in `Pay rent fri 3pm +home`. `Moment::short()` writes one as `Fri Nov 6 15:00`, and `Moment::now()` reads
+the local clock with the `clock` feature on.
+
+### Date prompt
+
+`typecase::DatePrompt` is a calendar with a line to type into, which reads what's typed with `typecase-dates`. It's the
+card alone, so the app places it, and it holds the keyboard until it says a `DateEvent`.
+
+```rust
+use typecase::{DateEvent, DatePrompt};
+
+let prompt = cx.new(|cx| DatePrompt::new("due date", Moment::now(), start, has_a_date, window, cx));
+cx.subscribe_in(&prompt, window, |this, _, event, window, cx| match event {
+    DateEvent::Chosen(date) => this.set_due(Some(*date), cx),
+    DateEvent::Cleared => this.set_due(None, cx),     // ctrl-x, only offered when it was told there's a date
+    DateEvent::Dismissed => this.focus_editor(window, cx),
+})
+.detach();
+```
+
+Arrows move a day or a week, Page Up and Page Down a month, Return chooses, Escape or `ctrl-g` dismisses.
+
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.8.0" }
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.8.0" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.8.0" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.8.0" } # headless
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.9.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.9.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.9.0" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.9.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

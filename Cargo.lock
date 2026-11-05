@@ -7289,24 +7289,28 @@ dependencies = [
 
 [[package]]
 name = "typecase"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "gpui-kit",
+ "typecase-dates",
  "typecase-leader",
  "typecase-query",
 ]
 
 [[package]]
 name = "typecase-dates"
-version = "0.8.0"
+version = "0.9.0"
+dependencies = [
+ "chrono",
+]
 
 [[package]]
 name = "typecase-leader"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "typecase-query"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "typenum"

@@ -1,6 +1,6 @@
 [package]
 name = "typecase-dates"
-description = "Dates and times as people type them: `fri 3pm`, `+2w`, `in two weeks`, `nov 15`, and the calendar arithmetic under them, with no dependencies."
+description = "Dates and times as people type them: `fri 3pm`, `+2w`, `in two weeks`, `nov 15`, and the calendar arithmetic under them, with no dependencies unless asked for the clock."
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -8,3 +8,10 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# `Moment::now()`, from the local clock.
+clock = ["dep:chrono"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
