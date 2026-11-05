@@ -1,0 +1,10 @@
+[package]
+name = "typecase-dates"
+description = "Dates and times as people type them: `fri 3pm`, `+2w`, `in two weeks`, `nov 15`, and the calendar arithmetic under them, with no dependencies."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
