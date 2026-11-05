@@ -233,6 +233,45 @@ impl Filters {
         ids
     }
 
+    /// The filters as text that [`Filters::from_query`] reads back: each pill as `key:value` (`-key:value` for one
+    /// that leaves things out, the value quoted if it has a space), then the text. An app keeps a saved search as
+    /// this, since a person can read and write it.
+    pub fn query(&self) -> String {
+        let mut words: Vec<String> = self
+            .pills
+            .iter()
+            .map(|filter| {
+                let not = if filter.negated { "-" } else { "" };
+                format!("{not}{}:{}", filter.key, quoted(&filter.value))
+            })
+            .collect();
+        if !self.text.is_empty() {
+            words.push(self.text.clone());
+        }
+        words.join(" ")
+    }
+
+    /// What `text` says, read as the bar reads what's typed when Return is pressed, except that a value is taken as
+    /// written rather than matched to a choice: a saved search may name a repository that has nothing open today.
+    pub fn from_query(text: &str, kinds: &[Kind]) -> Filters {
+        let mut filters = Filters::default();
+        for part in parts(text, kinds) {
+            match part {
+                Part::Filter(kind, value, negated) => {
+                    let filter = Filter {
+                        negated,
+                        ..Filter::new(&kind.key, value)
+                    };
+                    if !filters.has(&filter) {
+                        filters.pills.push(filter);
+                    }
+                }
+                Part::Text(text) => filters.text = text,
+            }
+        }
+        filters
+    }
+
     /// What a box of pills with these ids says.
     pub fn from_token_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Filters {
         let mut filters = Filters::default();
@@ -311,14 +350,53 @@ pub enum Part<'a, 'k> {
     Text(String),
 }
 
+/// `value`, in quotes if it has a space or is empty, so that [`parts`] reads it as one value.
+pub fn quoted(value: &str) -> String {
+    if value.is_empty() || value.contains(char::is_whitespace) {
+        format!("\"{value}\"")
+    } else {
+        value.to_string()
+    }
+}
+
+/// The words of `text`, split at spaces outside quotes, so `label:"good first issue"` and `"a phrase"` are one each.
+fn words(text: &str) -> Vec<&str> {
+    let mut found = vec![];
+    let mut start = None;
+    let mut in_quotes = false;
+    for (at, c) in text.char_indices() {
+        if c == '"' {
+            in_quotes = !in_quotes;
+        }
+        if c.is_whitespace() && !in_quotes {
+            if let Some(from) = start.take() {
+                found.push(&text[from..at]);
+            }
+        } else if start.is_none() {
+            start = Some(at);
+        }
+    }
+    if let Some(from) = start {
+        found.push(&text[from..]);
+    }
+    found
+}
+
 /// `key:value` words become filters (`-key:value`, `!key:value` or `NOT key:value` ones that leave things out),
-/// and the rest, together, the text to search for, which [`Search`] reads.
+/// and the rest, together, the text to search for, which [`Search`] reads. A value in quotes, as in
+/// `label:"good first issue"`, may have spaces.
 pub fn parts<'a, 'k>(text: &'a str, kinds: &'k [Kind]) -> Vec<Part<'a, 'k>> {
     let mut found = vec![];
     let mut words: Vec<&str> = vec![];
-    for word in text.split_whitespace() {
+    for word in self::words(text) {
         let (negated, bare) = negation(word);
-        match named(bare, kinds) {
+        let named = named(bare, kinds).map(|(kind, value)| {
+            let value = value
+                .strip_prefix('"')
+                .map_or(value, |inner| inner.strip_suffix('"').unwrap_or(inner));
+            (kind, value)
+        });
+        match named {
             Some((kind, value)) if !value.is_empty() => {
                 // `NOT` before a filter belongs to it, not to the text.
                 let not = words.last() == Some(&"NOT");
@@ -495,6 +573,50 @@ mod tests {
         };
         assert_eq!(filters.values("label").collect::<Vec<_>>(), ["bug"]);
         assert_eq!(filters.excluded("label").collect::<Vec<_>>(), ["wip"]);
+    }
+
+    #[test]
+    fn a_quoted_value_keeps_its_spaces() {
+        let kinds = kinds();
+        assert_eq!(
+            parts(
+                r#"+"good first issue" "a phrase" -label:"won't fix" x"#,
+                &kinds
+            ),
+            [
+                Part::Filter(&kinds[2], "good first issue", false),
+                Part::Filter(&kinds[2], "won't fix", true),
+                Part::Text(r#""a phrase" x"#.to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn filters_round_trip_through_a_query() {
+        let kinds = kinds();
+        let filters = Filters {
+            pills: vec![
+                Filter::new("repo", "a/b"),
+                Filter::not("label", "good first issue"),
+                Filter::new("author", "ana"),
+            ],
+            text: r#"leak -flaky "audit log""#.to_string(),
+        };
+        let query = filters.query();
+        assert_eq!(
+            query,
+            r#"repo:a/b -label:"good first issue" author:ana leak -flaky "audit log""#
+        );
+        assert_eq!(Filters::from_query(&query, &kinds), filters);
+        assert_eq!(Filters::default().query(), "");
+        assert!(Filters::from_query("  ", &kinds).is_empty());
+    }
+
+    #[test]
+    fn a_query_reads_aliases_and_sigils_as_their_kind() {
+        let kinds = kinds();
+        let filters = Filters::from_query("in:a/b from:ana NOT +wip", &kinds);
+        assert_eq!(filters.query(), "repo:a/b author:ana -label:wip");
     }
 
     #[test]

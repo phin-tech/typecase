@@ -14,6 +14,9 @@ A search box whose filters are pills, from Twisted Pair's Stream filter, made ge
 - `-key:value`, `!key:value` or `NOT key:value` makes a pill that leaves things out; `Filters::excluded` gives them.
 - In the text, `-word`, `!word` and `NOT word` leave things out and `"a phrase"` stays together: `Filters::search()`
   reads it, and `Search::matches` tests a string against it.
+- A value in quotes may have spaces: `label:"good first issue"`.
+- `Filters::query()` writes the filters as that text, and `Filters::from_query(text, &kinds)` reads it back, for an
+  app that saves searches. `FilterBar::set_filters` shows them.
 - Click a pill to turn it back into words. Escape closes the suggestions, or with none open, says `Dismissed`.
 
 ```rust

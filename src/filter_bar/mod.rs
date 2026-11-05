@@ -290,7 +290,7 @@ impl FilterBar {
                         Err(why) => {
                             self.error = Some(why);
                             let not = if negated { "-" } else { "" };
-                            unread.push(format!("{not}{}:{typed}", kind.key));
+                            unread.push(format!("{not}{}:{}", kind.key, query::quoted(typed)));
                         }
                     }
                 }
