@@ -10,7 +10,7 @@ An app takes the patch from the same tag as Typecase, so the kit, the patch and 
 
 ```toml
 [patch.crates-io]
-gpui-base = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.4.0" }
+gpui-base = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.5.0" }
 ```
 
 An app without that line gets the kit as released, and compiles as long as it doesn't call what the patch adds.
