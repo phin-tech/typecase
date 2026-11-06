@@ -144,7 +144,14 @@ It reads `today`, `tomorrow`, `now`, offsets (`+3`, `-2w`, `+1m`, `+1y`, `+2h`, 
 minutes are `min`. A name or a bare day means the next one, so `fri` and `nov 15` never land in the past. Nothing, or
 only a time, keeps the `base` passed in, so an app can change just the time of a date it already has.
 
-`is_interval` and `Moment::after` are for Repeats: `1d`, `2w`, `1m`, `1y`.
+`is_interval` and `Moment::after` are for Repeats: `1d`, `2w`, `1m`, `1y`. `read_interval` reads one as people
+write it (`every 2 weeks`, `every other week`, `fortnightly`, `monthly`) and `interval_name` writes it back as
+`Every 2 weeks`. `Moment::repeats(interval)` gives the days it lands on, each moved on from the last.
+
+`Moment::relative_to(now)` says when a moment is from now: `just now`, `3 min ago`, `in 2 hours`, `yesterday`,
+`in 2 days`, `last fri`, and past a week, `short()`. Minutes count only when both have a time, and hours only on
+the same day; otherwise it's days by the calendar. `ago(seconds)` does the same for a time off a clock, such as a
+commit's, up to `2 months ago` and `1 year ago`.
 
 `leading_date(words, now)` finds a date at the start of some words and says how many it took, for dates inside other
 text, as in `Pay rent fri 3pm +home`. `Moment::short()` writes one as `Fri Nov 6 15:00`, and `Moment::now()` reads
@@ -168,6 +175,67 @@ cx.subscribe_in(&prompt, window, |this, _, event, window, cx| match event {
 ```
 
 Arrows move a day or a week, Page Up and Page Down a month, Return chooses, Escape or `ctrl-g` dismisses.
+
+### Repeat prompt
+
+`typecase::RepeatPrompt` chooses how often something repeats: a list of the common intervals (`1d`, `1w`, `2w`,
+`1m`, `3m`, `1y`) and a line to type another into, as `10d` or `every 3 months`. Under them are the next few dates
+it would land on from `start`. Like the Date prompt, it's the card alone and holds the keyboard.
+
+```rust
+use typecase::{RepeatEvent, RepeatPrompt};
+
+let prompt = cx.new(|cx| RepeatPrompt::new("repeat", due, task.every.as_deref(), window, cx));
+cx.subscribe_in(&prompt, window, |this, _, event, window, cx| match event {
+    RepeatEvent::Chosen(interval) => this.set_every(Some(interval.clone()), cx), // `2w`
+    RepeatEvent::Cleared => this.set_every(None, cx), // ctrl-x, only offered when there was a Repeat
+    RepeatEvent::Dismissed => this.focus_editor(window, cx),
+})
+.detach();
+```
+
+↑ and ↓ move through the list, Return chooses what's typed or else what's highlighted, Escape or `ctrl-g`
+dismisses. The Repeat it was given is highlighted, or typed out if it isn't on the list.
+
+### Relative time
+
+`typecase::RelativeTime` shows a moment as `relative_to` says it, and says it again each minute, so `just now`
+becomes `1 min ago` while it's on screen. It reads the time from the clock it's given.
+
+```rust
+let posted = cx.new(|cx| RelativeTime::new(comment.at, Moment::now, cx)); // `clock` feature on
+```
+
+## Quick add
+
+`typecase::QuickAdd` is a line to add something by typing it all at once, from Microfiche's Capture, made general.
+As it's typed, it shows under the line what it understood: the date, the dates under keys, and the tags.
+
+- Words that name a kind are filters, as the filter bar reads them: `+home`, `area:ops`, `+"long tag"`. A kind's
+  words alone, such as `open`, stay in the title.
+- A kind whose key is a date key takes a date from its value and the words after it, up to the next filter:
+  `due:+2w`, `due:fri 3pm`, `due:"in two weeks"`. A value that isn't a date stays a filter as typed.
+- As many words at the start as read as a date, or else at the end, are the line's own date: `fri 3pm Pay rent`,
+  `Pay rent tomorrow`. A number alone, such as `chapter 12`, isn't one, and words in quotes stay in the title.
+- What's left is the title. Return adds it, with a title, and empties the line; Escape or `ctrl-g` dismisses.
+
+```rust
+use typecase::{Kind, QuickAdd, QuickAddEvent};
+
+let kinds = vec![Kind::new("tag", "Tag").sigil('+').open(), Kind::new("due", "Due").open()];
+let line = cx.new(|cx| QuickAdd::new(kinds, ["due"], Moment::now(), "Add a task", window, cx));
+cx.subscribe_in(&line, window, |this, _, event, window, cx| match event {
+    // `Pay rent fri 3pm +home due:+2w`: the title `Pay rent`, the date Friday at 15:00,
+    // `due` two weeks on, and the filter `tag:home`.
+    QuickAddEvent::Added(capture) => this.add(&capture.title, capture.date, capture.date_for("due"),
+        capture.values("tag"), cx),
+    QuickAddEvent::Dismissed => this.focus_list(window, cx),
+})
+.detach();
+```
+
+The reading, with none of the line, is `typecase_query::capture::Capture::read(text, &kinds, &["due"], now)`, so a
+command line can read what's typed to it the same way.
 
 ## Agent panel
 

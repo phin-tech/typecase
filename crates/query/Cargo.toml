@@ -1,6 +1,6 @@
 [package]
 name = "typecase-query"
-description = "Reading and writing a filter bar's text: filters, comparisons and words to search for, and fuzzy matching for a command palette, with no UI dependency."
+description = "Reading and writing a filter bar's text: filters, comparisons and words to search for, fuzzy matching for a command palette, and a quick-add line's title, dates and tags, with no UI dependency."
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -8,3 +8,7 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# For the dates in a quick-add line.
+typecase-dates = { path = "../dates", version = "0.12.0" }

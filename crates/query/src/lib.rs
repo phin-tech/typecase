@@ -3,8 +3,10 @@
 //! filter, `key:<value` and `key:>value` compare for an ordered kind, and every other word is text to search for.
 //! What a value means, such as which day `fri` is, stays the app's.
 //!
-//! [`fuzzy`] matches typed letters against names, as a command palette does.
+//! [`fuzzy`] matches typed letters against names, as a command palette does, and [`capture`] reads a line typed to add something, as `Pay rent fri 3pm +home due:+2w`, into its title, dates
+//! and filters.
 
+pub mod capture;
 pub mod fuzzy;
 
 pub use fuzzy::{Fuzzy, fuzzy_match, fuzzy_score};
