@@ -221,6 +221,128 @@ impl Moment {
     }
 }
 
+impl Moment {
+    /// Minutes since 1970 began, a day without a time counting from its midnight.
+    fn minutes(self) -> i64 {
+        let (hour, minute) = self.time.unwrap_or((0, 0));
+        days_from_civil(self.year, self.month, self.day) * 24 * 60 + hour * 60 + minute
+    }
+
+    /// How many days on `later` falls, by the calendar: from Friday to Monday is 3, whatever the times.
+    pub fn days_until(self, later: Moment) -> i64 {
+        days_from_civil(later.year, later.month, later.day)
+            - days_from_civil(self.year, self.month, self.day)
+    }
+
+    /// How many minutes on `later` is, a day without a time counting from its midnight.
+    pub fn minutes_until(self, later: Moment) -> i64 {
+        later.minutes() - self.minutes()
+    }
+
+    /// When this is, said from `now`: `just now`, `3 min ago`, `in 2 hours`, `today`, `tomorrow`, `yesterday`,
+    /// `in 2 days` or `last fri`, and past that, [`Moment::short`]. Minutes are said only when both have a time,
+    /// and hours only on the same day; otherwise it's the days between them.
+    pub fn relative_to(self, now: Moment) -> String {
+        let days = now.days_until(self);
+        if self.time.is_some() && now.time.is_some() {
+            let minutes = now.minutes_until(self);
+            if minutes.abs() < 60 || days == 0 {
+                return ago(-minutes * 60);
+            }
+        }
+        match days {
+            0 => "today".to_string(),
+            1 => "tomorrow".to_string(),
+            -1 => "yesterday".to_string(),
+            2..=6 => format!("in {days} days"),
+            -6..=-2 => format!("last {}", &WEEKDAYS[self.weekday() as usize][..3]),
+            _ => self.short(),
+        }
+    }
+
+    /// The days a Repeat lands on after this one, each moved on from the one before, as a done Task's date is.
+    /// Nothing if the interval isn't one.
+    pub fn repeats(self, interval: &str) -> impl Iterator<Item = Moment> + '_ {
+        std::iter::successors(self.after(interval), move |last| last.after(interval))
+    }
+}
+
+/// How long ago something was, from the seconds since: `just now`, `3 min ago`, `2 hours ago`, `5 days ago`,
+/// `3 weeks ago`, `2 months ago` or `1 year ago`. Fewer than none is still to come: `in 2 hours`. For a time
+/// read off a clock, as a commit's is; [`Moment::relative_to`] counts days by the calendar.
+pub fn ago(seconds: i64) -> String {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const WEEK: u64 = 7 * DAY;
+    const MONTH: u64 = 30 * DAY;
+    const YEAR: u64 = 365 * DAY;
+    let span = seconds.unsigned_abs();
+    let (count, unit) = match span {
+        0..MINUTE => return "just now".to_string(),
+        MINUTE..HOUR => (span / MINUTE, "min"),
+        HOUR..DAY => (span / HOUR, "hour"),
+        DAY..WEEK => (span / DAY, "day"),
+        WEEK..MONTH => (span / WEEK, "week"),
+        MONTH..YEAR => (span / MONTH, "month"),
+        _ => (span / YEAR, "year"),
+    };
+    let plural = if count == 1 || unit == "min" { "" } else { "s" };
+    if seconds < 0 {
+        format!("in {count} {unit}{plural}")
+    } else {
+        format!("{count} {unit}{plural} ago")
+    }
+}
+
+/// A Repeat interval as people write it: `2w`, `2 weeks`, `every 2 weeks`, `every other week`, `weekly`,
+/// `fortnightly`, `daily`, `monthly` or `yearly`, as the `2w` that [`is_interval`] reads.
+pub fn read_interval(text: &str) -> Option<String> {
+    let text = text.trim().to_ascii_lowercase();
+    let text = text
+        .strip_prefix("every")
+        .map_or(text.as_str(), str::trim_start);
+    let unit = |word: &str| match word.strip_suffix('s').unwrap_or(word) {
+        "d" | "day" => Some('d'),
+        "w" | "wk" | "week" => Some('w'),
+        "m" | "mo" | "month" => Some('m'),
+        "y" | "yr" | "year" => Some('y'),
+        _ => None,
+    };
+    let (count, unit) = match text.split_whitespace().collect::<Vec<_>>()[..] {
+        ["daily"] => (1, 'd'),
+        ["weekly"] => (1, 'w'),
+        ["fortnightly"] => (2, 'w'),
+        ["monthly"] => (1, 'm'),
+        ["yearly" | "annually"] => (1, 'y'),
+        ["other", word] => (2, unit(word)?),
+        [word] if is_interval(word) => return Some(word.to_string()),
+        [word] => (1, unit(word)?),
+        [count, word] => (parse_count(count)?, unit(word)?),
+        _ => return None,
+    };
+    let interval = format!("{count}{unit}");
+    is_interval(&interval).then_some(interval)
+}
+
+/// A Repeat interval in words: `Every day`, `Every 2 weeks`. `None` if it isn't one.
+pub fn interval_name(interval: &str) -> Option<String> {
+    if !is_interval(interval) {
+        return None;
+    }
+    let (count, unit) = interval.split_at(interval.len() - 1);
+    let unit = match unit {
+        "d" => "day",
+        "w" => "week",
+        "m" => "month",
+        _ => "year",
+    };
+    Some(match count {
+        "1" => format!("Every {unit}"),
+        count => format!("Every {count} {unit}s"),
+    })
+}
+
 /// Whether `value` is a Repeat interval: a count above nothing and a unit of `d`, `w`, `m`
 /// or `y`, as in `1w`. Months, not minutes: a Repeat is never shorter than a day.
 pub fn is_interval(value: &str) -> bool {
@@ -765,6 +887,112 @@ mod tests {
         ] {
             assert_eq!(resolve(input), None, "{input}");
         }
+    }
+
+    #[test]
+    fn ago_counts_back_or_on_in_the_largest_unit_that_fits() {
+        for (seconds, expected) in [
+            (0, "just now"),
+            (59, "just now"),
+            (-30, "just now"),
+            (60, "1 min ago"),
+            (3 * 60 + 59, "3 min ago"),
+            (3600, "1 hour ago"),
+            (2 * 3600, "2 hours ago"),
+            (-2 * 3600, "in 2 hours"),
+            (86_400, "1 day ago"),
+            (5 * 86_400, "5 days ago"),
+            (14 * 86_400, "2 weeks ago"),
+            (-60 * 86_400, "in 2 months"),
+            (400 * 86_400, "1 year ago"),
+            (i64::MIN, "in 292471208677 years"),
+            (i64::MAX, "292471208677 years ago"),
+        ] {
+            assert_eq!(ago(seconds), expected, "{seconds}");
+        }
+    }
+
+    #[test]
+    fn a_moment_is_said_from_now_in_minutes_hours_or_days() {
+        let now = moment(NOW);
+        for (when, expected) in [
+            ("2026-10-31T14:05", "just now"),
+            ("2026-10-31T14:02", "3 min ago"),
+            ("2026-10-31T14:50", "in 45 min"),
+            ("2026-10-31T16:30", "in 2 hours"),
+            ("2026-10-31T08:00", "6 hours ago"),
+            ("2026-10-31", "today"),
+            ("2026-11-01T00:30", "tomorrow"),
+            ("2026-11-01", "tomorrow"),
+            ("2026-10-30T23:59", "yesterday"),
+            ("2026-11-02", "in 2 days"),
+            ("2026-11-06", "in 6 days"),
+            ("2026-10-30", "yesterday"),
+            ("2026-10-29", "last thu"),
+            ("2026-10-25", "last sun"),
+            ("2026-10-24", "Sat Oct 24"),
+            ("2026-11-07T09:00", "Sat Nov 7 09:00"),
+        ] {
+            assert_eq!(moment(when).relative_to(now), expected, "{when}");
+        }
+        // Without a time now, only days are counted.
+        assert_eq!(moment("2026-10-31T09:00").relative_to(now.date()), "today");
+        // Across midnight, minutes still count.
+        let late = moment("2026-10-31T23:50");
+        assert_eq!(moment("2026-11-01T00:10").relative_to(late), "in 20 min");
+    }
+
+    #[test]
+    fn days_and_minutes_between_moments_go_by_the_calendar() {
+        let friday = moment("2026-11-06T23:00");
+        assert_eq!(friday.days_until(moment("2026-11-09T01:00")), 3);
+        assert_eq!(friday.minutes_until(moment("2026-11-07T00:30")), 90);
+        assert_eq!(moment("2026-11-07").minutes_until(friday), -60);
+    }
+
+    #[test]
+    fn a_repeat_lands_on_each_date_from_the_last() {
+        let landed: Vec<String> = moment("2026-01-31")
+            .repeats("1m")
+            .take(3)
+            .map(|m| m.to_string())
+            .collect();
+        assert_eq!(landed, ["2026-02-28", "2026-03-28", "2026-04-28"]);
+        assert_eq!(moment("2026-01-31").repeats("soon").count(), 0);
+    }
+
+    #[test]
+    fn an_interval_is_read_however_people_write_it() {
+        for (text, expected) in [
+            ("2w", "2w"),
+            ("1d", "1d"),
+            ("daily", "1d"),
+            ("Weekly", "1w"),
+            ("fortnightly", "2w"),
+            ("every other week", "2w"),
+            ("every 3 months", "3m"),
+            ("every two weeks", "2w"),
+            ("3 days", "3d"),
+            ("2 w", "2w"),
+            ("every day", "1d"),
+            ("month", "1m"),
+            ("yearly", "1y"),
+            ("every 10d", "10d"),
+        ] {
+            assert_eq!(read_interval(text).as_deref(), Some(expected), "{text}");
+        }
+        for wrong in ["", "every", "0 days", "2h", "every 2", "soon", "in 2 weeks"] {
+            assert_eq!(read_interval(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn an_interval_is_named_in_words() {
+        assert_eq!(interval_name("1d").as_deref(), Some("Every day"));
+        assert_eq!(interval_name("2w").as_deref(), Some("Every 2 weeks"));
+        assert_eq!(interval_name("3m").as_deref(), Some("Every 3 months"));
+        assert_eq!(interval_name("1y").as_deref(), Some("Every year"));
+        assert_eq!(interval_name("2h"), None);
     }
 
     #[test]

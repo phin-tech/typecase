@@ -7321,6 +7321,9 @@ version = "0.12.1"
 [[package]]
 name = "typecase-query"
 version = "0.12.1"
+dependencies = [
+ "typecase-dates",
+]
 
 [[package]]
 name = "typenum"

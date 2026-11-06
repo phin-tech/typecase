@@ -2,6 +2,11 @@
 //! word `key:value` (or `+value`, for a kind with that sigil, or a word a kind lists on its own, such as `open`) is a
 //! filter, `key:<value` and `key:>value` compare for an ordered kind, and every other word is text to search for.
 //! What a value means, such as which day `fri` is, stays the app's.
+//!
+//! [`capture`] reads a line typed to add something, as `Pay rent fri 3pm +home due:+2w`, into its title, dates
+//! and filters.
+
+pub mod capture;
 
 /// One kind of filter an app offers: `repo:`, `author:`, `is:`…
 #[derive(Clone, Debug, PartialEq, Eq)]
