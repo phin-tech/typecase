@@ -315,8 +315,10 @@ fn hear_pi(line: &Value) -> Vec<Heard> {
             }
         }
         Some("tool_execution_start") => vec![tool(&line["toolName"], &line["args"])],
-        // Settled, not ended: a run can end and still go on to retry or a queued message.
-        Some("agent_settled") => vec![Heard::Done],
+        // Settled, not ended: a run can end and still go on to retry or a queued message. Pi says `agent_settled` and
+        // oh-my-pi `session_settled`; any other `…_settled` is taken the same way, so a fork that names it its own way
+        // doesn't leave the panel waiting on an answer that's finished.
+        Some(kind) if kind.ends_with("_settled") => vec![Heard::Done],
         // An extension's dialog blocks the agent until it's answered. The panel has no way to ask, and the only one
         // allowed is the app's own, so each is turned down: a guard asking to allow a command refuses it.
         Some("extension_ui_request")
@@ -444,6 +446,26 @@ mod tests {
         ];
         for kind in [AgentKind::Pi, AgentKind::Omp, AgentKind::Pig] {
             assert_eq!(heard(kind, PI), expected, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn oh_my_pi_is_heard_finishing_when_its_session_settles() {
+        let omp = PI.replace(
+            r#"{"type":"agent_settled"}"#,
+            r#"{"type":"session_settled"}"#,
+        );
+        assert_eq!(heard(AgentKind::Omp, &omp).last(), Some(&Heard::Done));
+    }
+
+    #[test]
+    fn pi_and_its_kin_are_heard_finishing_whatever_their_settling_is_called() {
+        for kind in [AgentKind::Pi, AgentKind::Omp, AgentKind::Pig] {
+            assert_eq!(
+                heard(kind, r#"{"type":"run_settled"}"#),
+                vec![Heard::Done],
+                "{kind:?}"
+            );
         }
     }
 
