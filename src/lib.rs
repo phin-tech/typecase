@@ -8,14 +8,25 @@
 //! - [`filter_bar`]: a search box whose filters are pills, with suggestions as you type and a `+ Filter` menu.
 //! - [`leader`]: a Spacemacs-style leader menu and its which-key panel. The menu itself is `typecase-leader`,
 //!   which has no UI dependency.
+//! - [`saved_searches`]: a sidebar list of named searches, kept as the filter bar's text, to add, rename,
+//!   reorder, remove and choose. Keeping them is the app's.
+//! - [`settings`]: a settings window's frame, a sidebar of sections beside the one chosen, with the app's
+//!   sections and an Appearance one, and a way to open it as a window of its own.
 //! - [`theme`]: the shared themes (Typecase, Gruvppuccin, Nightbrew Cove), switching between them and
 //!   light, dark or the system's, and a picker to do it with.
+//! - [`toast`]: a few words in a corner about what just happened, such as `Archived 3`, with a button
+//!   such as Undo. They go by themselves, but not while the pointer is over them.
 
 pub mod agent;
 pub mod date_prompt;
 pub mod filter_bar;
 pub mod leader;
+pub mod saved_searches;
+pub mod settings;
 pub mod theme;
+pub mod toast;
 
 pub use date_prompt::{DateEvent, DatePrompt};
 pub use filter_bar::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind, Op, Search};
+pub use saved_searches::{SavedSearch, SavedSearches, SavedSearchesEvent};
+pub use toast::Toast;

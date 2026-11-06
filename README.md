@@ -49,6 +49,35 @@ use it and read text the way its bar does: Microfiche's Queries are read this wa
 What the filters mean is the app's: the bar only says which are set. `Filters::values("repo")` gives a kind's
 values; within a kind they usually mean any of them, and across kinds, all.
 
+### Saved searches
+
+`typecase::SavedSearches` is a sidebar list of named searches. Each is kept as the text `Filters::query()` writes
+and read again when it's chosen, so a saved `due:<fri` means the next Friday, as a Query does in Microfiche.
+
+- It follows the bar: pass on what the bar shows with `show_filters`, and the saved search that reads the same is
+  marked, whatever order its pills are in.
+- `+` saves what's shown, named after its text, and opens the name to change. Return keeps it, Escape doesn't.
+- Click a search to choose it, double-click to rename it, drag it to move it. Its context menu has Rename, Move
+  Up, Move Down and Remove. `add`, `rename`, `move_to`, `remove` and `choose` do the same from code.
+
+Keeping them is the app's: it gives the list as plain `SavedSearch { name, query }` and hears every change.
+
+```rust
+use typecase::{FilterBarEvent, SavedSearch, SavedSearches, SavedSearchesEvent};
+
+let saved = cx.new(|_| SavedSearches::new(config.searches.clone(), kinds.clone()));
+cx.subscribe_in(&saved, window, |this, _, event, window, cx| match event {
+    SavedSearchesEvent::Chosen(filters) => {
+        this.bar.update(cx, |bar, cx| bar.set_filters(filters.clone(), window, cx));
+        this.narrow(filters, cx);
+    }
+    SavedSearchesEvent::Changed(searches) => this.save_searches(searches, cx),
+})
+.detach();
+// And where the bar says it changed:
+FilterBarEvent::Changed(filters) => this.saved.update(cx, |saved, cx| saved.show_filters(filters, cx)),
+```
+
 ## Leader menu
 
 A Spacemacs-style leader: a tree of named actions behind one key, and the which-key panel showing what each next key
@@ -158,6 +187,61 @@ panel.update(cx, |panel, _| panel.look_at(Some("plan.md".into()))); // as the ap
 and `AgentEvent::Resized` the width to keep. `stop`, `clear`, `send_in` and `draft` are the panel's Commands and
 what the app does with it; the keys and menus are the app's. Running an agent with no UI is `typecase-agent`:
 `AgentKind`'s arguments, `say` and `hear` for each protocol, and `transcript` for the files.
+
+## Toasts
+
+`typecase::Toast` says what just happened in a corner of the window, with a button to take it back: `Archived 3 ·
+Undo`. It's gpui-kit's notification, set up one way:
+
+- Bottom-right, stacked with any others; `.corner(Anchor::…)` puts one elsewhere.
+- Gone after five seconds (`toast::SHOWN_FOR`, gpui-kit's), but not while the pointer is over the stack.
+- `.action(label, run)`, or `.undo(run)`, adds a button. Clicking it runs `run` and closes the toast. Unlike
+  gpui-kit's own, a toast with a button still goes by itself; `.stays()` keeps one until it's closed.
+- `Toast::error` is marked as an error and stays, as it needs reading.
+- `.key("archive")` replaces an earlier toast with the same key, and `toast::dismiss("archive", …)` closes it.
+- Each is an alert to accessibility clients, and its button is labelled with what it says.
+
+Write it as Microfiche writes its notices: a few words, past tense, no full stop. `Archived 3`, `Moved to Done`,
+`Couldn't archive: the file is read-only`.
+
+```rust
+use typecase::Toast;
+
+let undo = self.archive(&chosen, cx);
+Toast::new(format!("Archived {}", chosen.len()))
+    .key("archive")
+    .undo(move |_, cx| undo(cx))
+    .show(window, cx);
+```
+
+The window must be a gpui-kit `Root`, as `gpui_kit::open_window` makes it.
+
+## Settings window
+
+`typecase::settings` is a settings window's frame: a sidebar of sections, with a search box, and the one chosen
+beside it. It's gpui-kit's `Settings`, a page to a section.
+
+- `Section::new(name, draw)` draws itself from the app's state, as a view does; `.icon`, `.description` and
+  `.keywords` (for the search box) are optional.
+- `Section::appearance()` is the theme picker.
+- `Section::page(name, page)` takes a page of gpui-kit's own setting fields, grouped and resettable, as it is.
+- `settings::open_window(title, sections, cx)` opens it as a window of its own, or brings forward the one that's
+  open. `SettingsFrame::show(name)` goes to a section, and `SettingsFrame` alone fills any view.
+
+```rust
+use typecase::settings::{self, Section};
+
+let sections = vec![
+    Section::new("General", |_, cx| general_settings(cx)).icon(IconName::Settings),
+    Section::new("Accounts", |window, cx| accounts(window, cx)).keywords(["sync", "sign in"]),
+    Section::appearance(),
+];
+let frame = settings::open_window("Settings", sections, cx)?; // on cmd-,
+frame.update(cx, |frame, cx| frame.show("Accounts", cx));
+```
+
+What a section changes, and saving it, are the app's. Microfiche's settings are a TOML file it reads at start
+and opens to edit, with completion; nothing there was general enough to bring.
 
 ## Using it
 
