@@ -2,7 +2,9 @@
 check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --all-targets --features serde -- -D warnings
     cargo test --workspace
+    cargo test --features serde --test theme
 
 # The vendored gpui-base's own tests of the patch. Slow the first time: it builds the kit's test dependencies.
 check-vendor:

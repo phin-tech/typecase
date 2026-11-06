@@ -383,15 +383,17 @@ Call `typecase::theme::init(cx)` after `gpui_kit::init(cx)` and before opening w
 themes and shows Typecase's cream/charcoal pair in the current appearance. Views use `cx.theme()`; apps manage their
 text scaling.
 
-| Family      | Light               | Dark                                  |
-| ----------- | ------------------- | ------------------------------------- |
-| Typecase    | `Typecase Light`    | `Typecase Dark`                       |
-| Gruvppuccin | `Gruvppuccin Light` | `Gruvppuccin Dark`                    |
-| Nightbrew   | (none)              | `Nightbrew Cove`                      |
+| Family         | Light               | Dark                                  |
+| -------------- | ------------------- | ------------------------------------- |
+| Typecase       | `Typecase Light`    | `Typecase Dark`                       |
+| Gruvppuccin    | `Gruvppuccin Light` | `Gruvppuccin Dark`                    |
+| Nightbrew Cove | (none)              | `Nightbrew Cove`                      |
 
 What's shown is a `ThemeSettings`: an `Appearance` (`Light`, `Dark` or `System`) and a theme for each mode, so light
 can be Gruvppuccin while dark is Nightbrew. Its fields are plain for saving; `Appearance::name`/`from_name` read and
-write it as text. A name that isn't installed, or is for the other mode, falls back to Typecase's.
+write it as text. With the `serde` feature both are `Serialize` and `Deserialize`, as
+`{"appearance": "system", "light": "Gruvppuccin Light", "dark": "Nightbrew Cove"}`; a part left out is the default.
+A name that isn't installed, or is for the other mode, falls back to Typecase's.
 
 ```rust
 use typecase::theme::{self, Appearance, ThemeSettings};
@@ -408,20 +410,74 @@ self._appearance = theme::follow_system(window, cx);
 `set_appearance` and `set_theme(mode, name)` change one part. `themes(mode)` lists what's installed for a mode,
 including any theme the app loads into gpui-kit's `ThemeRegistry` itself.
 
-The controls hold no state of their own; render them where they're wanted:
+`families()` groups the installed themes by name: a theme's family is its name without a last `Light` or `Dark`, so
+`Solarized Light` and `Solarized Dark` are a pair, and a name with neither is a family of its own.
+`set_family("Gruvppuccin")` chooses a family for both modes in one change, or for its one mode if that's all it has.
 
-- `ThemePicker::new(id)`: a settings section with the appearance and a row of swatches for each mode.
+`preview(Some(name))` shows a theme everywhere, in its own mode, without choosing it, and `preview(None)` puts the
+chosen theme back. `on_change` doesn't hear previews. Swatches preview while hovered, so an app that hides the
+picker while the pointer is on one calls `preview(None)`.
+
+The controls keep no settings of their own; render them where they're wanted:
+
+- `ThemePicker::new(id)`: a settings section with the appearance, a button for each family to use it for both modes,
+  and a row of swatches for each mode. The arrow keys move between swatches, and Return or Space chooses one.
 - `AppearanceSwitch::new(id)`: Light, Dark and System as one segmented control, each with a sun, moon or monitor;
   `.icons_only()` leaves the names to tooltips, for a toolbar. `Appearance::icon()` gives the icon alone. The icons
   are Lucide's (ISC, `assets/icons/LICENSE-LUCIDE`), carried in Typecase so apps needn't add them.
-- `ThemeSwatch::new(name)`: a card in a theme's own colours; clicking it chooses the theme for its mode.
+- `ThemeSwatch::new(name)`: a card in a theme's own colours. Clicking it, or Return or Space while it has the
+  keyboard, chooses the theme for its mode; hovering it previews the theme. Tab reaches it, and a ring shows when it
+  has the keyboard.
 
-`typecase::theme::init_with(cx, |theme| …)` lets an app add to every theme it shows, such as its fonts or syntax
-colours; it sees each theme as it's switched to. A colour key the kit doesn't know is dropped silently (links are
-`link`, not `link.foreground`), so test that a new one arrives.
+`typecase::theme::init_with(cx, |theme| …)` lets an app add to every theme it shows, such as its fonts or its own
+syntax colours; it sees each theme as it's switched to, and what it sets wins over the theme's. A colour key the kit
+doesn't know is dropped silently (links are `link`, not `link.foreground`), so test that a new one arrives.
+
+### Themes from a folder
+
+`theme::load_folder(path, cx)` offers every gpui-kit theme file (`*.json`) in a folder alongside the bundled themes,
+in the picker too, and reloads them when a file there is added, changed or removed. The app's refinements reach them
+as they reach the bundled ones. gpui-kit watches one folder at a time, and its reload drops other themes the app
+loaded into the registry itself; Typecase's stay.
+
+### Code
+
+Every bundled theme has syntax colours for gpui-kit's code views, in its `highlight` section, so code looks like the
+rest of the theme. Typecase's are Microfiche's. Gruvppuccin Light darkens the palette's red, peach, yellow, green and
+teal so they read on its cream. The kit spells the editor's own colours one way with its `tree-sitter` feature
+(`editor.background`) and another without (`editor_background`), so the files give both.
+
+### Checking a theme
+
+`theme::contrast(a, b)` is the WCAG contrast ratio between two colours. `theme::check(name, cx)` lists what's hard to
+read in an installed theme as the app refines it, as `Problem`s: text and muted text on pages, selected rows and
+popovers, links and the status colours, and a primary button's text, all at 4.5:1, and each syntax colour on the
+code background at 4.5:1, or 3:1 for comments. An app can test its own themes with it:
+
+```rust
+for name in theme::themes(ThemeMode::Dark, cx) {
+    assert!(theme::check(&name, cx).is_empty(), "{:?}", theme::check(&name, cx));
+}
+```
+
+Every bundled theme is tested this way.
+
+### Leader commands
+
+`theme::leader_bindings()` is a `theme` group for an app's leader menu: `n` and `p` for the next and previous theme in
+the mode shown, `t` to swap light and dark, and `l`, `d` and `s` for light, dark and the system's. `theme::run(name,
+cx)` does one, saying whether it was one of these, so an app can try it before its own:
+
+```rust
+let leader = Leader::new(Binding::group("leader", vec![('t', theme::leader_bindings()), …]));
+if let Press::Run(name) = leader.press(key) {
+    if !theme::run(&name, cx) {
+        this.run(&name, cx);
+    }
+}
+```
 
 The themes are compiled into the library from `assets/themes/`. Gruvppuccin and Nightbrew Cove are made from the
 MIT-licensed palettes of [Gruvppuccin](https://github.com/sandboxws/gruvppuccin) and
 [Nightbrew](https://github.com/urtaav/nightbrew-theme); their licences are in
-[assets/themes/LICENSES.md](assets/themes/LICENSES.md). Every bundled theme is tested for text and status colours
-at 4.5:1 or better.
+[assets/themes/LICENSES.md](assets/themes/LICENSES.md).
