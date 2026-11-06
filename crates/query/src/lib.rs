@@ -2,6 +2,12 @@
 //! word `key:value` (or `+value`, for a kind with that sigil, or a word a kind lists on its own, such as `open`) is a
 //! filter, `key:<value` and `key:>value` compare for an ordered kind, and every other word is text to search for.
 //! What a value means, such as which day `fri` is, stays the app's.
+//!
+//! [`fuzzy`] matches typed letters against names, as a command palette does.
+
+pub mod fuzzy;
+
+pub use fuzzy::{Fuzzy, fuzzy_match, fuzzy_score};
 
 /// One kind of filter an app offers: `repo:`, `author:`, `is:`…
 #[derive(Clone, Debug, PartialEq, Eq)]

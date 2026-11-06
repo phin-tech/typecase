@@ -72,7 +72,55 @@ match leader.press('f') {
 let panel = leader.menu().map(|menu| which_key(&menu, Placement::Bottom, cx));
 ```
 
-`Binding::action_names` lists every action, so an app can test that it handles each one.
+`Binding::action_names` lists every action, so an app can test that it handles each one. `Binding::entries` lists
+them with the keys that reach each one and the groups it's in, which the palette and the help sheet use.
+
+## Command palette
+
+A ⌘K card of the app's commands, from Microfiche's pickers, made general. Type a few letters of a name, in order, and
+the list keeps what has them, best first: letters in a run or at the start of a word count for more, and the letters
+that matched are shown. A command's group and its keys are matched too, so `fs` finds `SPC f s`.
+
+It's the card alone, so the app places it, and it holds the keyboard until it says a `PaletteEvent`.
+
+```rust
+use typecase::palette::{Command, CommandPalette, PaletteEvent};
+
+let mut commands = Command::from_leader(&leader_tree); // each with its keys, `SPC f s`, and group, `file`
+commands.retain(|command| command.action != "app.commands"); // the palette needn't list itself
+commands.push(Command::new("about", "app.about").shortcut("cmd-i"));
+let palette = cx.new(|cx| CommandPalette::new("run", commands, window, cx));
+cx.subscribe_in(&palette, window, |this, _, event, window, cx| match event {
+    PaletteEvent::Run(action) => this.run(action, window, cx),
+    PaletteEvent::Dismissed => this.focus_editor(window, cx),
+})
+.detach();
+```
+
+Up and Down, or `ctrl-p` and `ctrl-n`, move; Return runs; Escape or `ctrl-g` dismisses; clicking a command runs it.
+It shows 14 at a time and scrolls to keep the selected one in sight; `.with_rows(n)` changes that. `set_commands`
+replaces the list and keeps what's typed.
+
+The matching has no UI dependency: `typecase_query::fuzzy_match(query, text)` gives a score and the chars that
+matched, and `Fuzzy::ranges(text)` gives them as byte ranges to highlight.
+
+## Keyboard help
+
+A sheet of every shortcut, in sections, from Microfiche's help, made general. Typing keeps only the lines with every
+word typed in their keys, their description or their section's title, so `file` keeps the whole `file` section.
+Escape or `ctrl-g` says `HelpEvent::Dismissed`. Like the palette, it's the card alone, for the app to place.
+
+```rust
+use typecase::help::{HelpEvent, KeyHelp, Section};
+
+let mut sections = vec![Section::new("Menus", [("cmd-k", "command palette"), ("?", "this help")])];
+sections.extend(Section::from_leader(&leader_tree)); // a section for each group: `file`, `git › branch`
+let help = cx.new(|cx| KeyHelp::new("Keys", sections, window, cx));
+cx.subscribe_in(&help, window, |this, _, _: &HelpEvent, window, cx| this.close_help(window, cx))
+    .detach();
+```
+
+The sections are laid out in three columns of about the same height, in order; `.with_columns(n)` changes how many.
 
 ## Dates
 

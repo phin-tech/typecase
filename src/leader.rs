@@ -4,7 +4,7 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
-pub use typecase_leader::{Binding, Item, Leader, Menu, Press};
+pub use typecase_leader::{Binding, Entry, Item, Leader, Menu, Press};
 
 /// How many columns the panel splits its keys into.
 const COLUMNS: usize = 3;

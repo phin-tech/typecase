@@ -61,6 +61,43 @@ impl Binding {
         names
     }
 
+    /// Every action with the keys that reach it, in the order the tree lists them, for a list of them all such as a
+    /// command palette or a help sheet.
+    pub fn entries(&self) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        self.collect_entries(&mut Vec::new(), &mut Vec::new(), &mut entries);
+        entries
+    }
+
+    fn collect_entries(
+        &self,
+        keys: &mut Vec<char>,
+        groups: &mut Vec<String>,
+        entries: &mut Vec<Entry>,
+    ) {
+        match self {
+            Self::Group { children, .. } => {
+                for (key, child) in children {
+                    keys.push(*key);
+                    if let Self::Group { label, .. } = child {
+                        groups.push(label.clone());
+                    }
+                    child.collect_entries(keys, groups, entries);
+                    if child.is_group() {
+                        groups.pop();
+                    }
+                    keys.pop();
+                }
+            }
+            Self::Action { label, name } => entries.push(Entry {
+                keys: keys.clone(),
+                label: label.clone(),
+                name: name.clone(),
+                groups: groups.clone(),
+            }),
+        }
+    }
+
     fn collect_names(&self, names: &mut Vec<String>) {
         match self {
             Self::Group { children, .. } => children
@@ -68,6 +105,30 @@ impl Binding {
                 .for_each(|(_, child)| child.collect_names(names)),
             Self::Action { name, .. } => names.push(name.clone()),
         }
+    }
+}
+
+/// An action in the tree and how to reach it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The keys after the leader.
+    pub keys: Vec<char>,
+    pub label: String,
+    pub name: String,
+    /// The labels of the groups it's in, outermost first, without the tree's own.
+    pub groups: Vec<String>,
+}
+
+impl Entry {
+    /// The keys as they're written, after `leader`: `SPC f s`. A space is `SPC`, as Spacemacs writes it.
+    pub fn shortcut(&self, leader: &str) -> String {
+        std::iter::once(leader.to_string())
+            .chain(self.keys.iter().map(|key| match key {
+                ' ' => "SPC".to_string(),
+                key => key.to_string(),
+            }))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -277,6 +338,31 @@ mod tests {
             tree().action_names(),
             ["file.save", "file.open", "app.quit"]
         );
+    }
+
+    #[test]
+    fn entries_list_each_action_with_its_keys_and_groups() {
+        let entries = tree().entries();
+        let shown: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.shortcut("SPC"),
+                    entry.name.as_str(),
+                    entry.groups.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("SPC f s".to_string(), "file.save", vec!["file".to_string()]),
+                ("SPC f o".to_string(), "file.open", vec!["file".to_string()]),
+                ("SPC q".to_string(), "app.quit", vec![]),
+            ]
+        );
+        let space = Binding::group("leader", vec![(' ', Binding::action("find", "file.find"))]);
+        assert_eq!(space.entries()[0].shortcut(","), ", SPC");
     }
 
     #[test]
