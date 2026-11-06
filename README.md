@@ -121,13 +121,52 @@ cx.subscribe_in(&prompt, window, |this, _, event, window, cx| match event {
 
 Arrows move a day or a week, Page Up and Page Down a month, Return chooses, Escape or `ctrl-g` dismisses.
 
+## Agent panel
+
+A panel to talk to your own coding agent in, from Red Pen: Claude Code, Pi, oh-my-pi or Pi in Go, the program the
+person already uses, run headless and signed in as they are, so it's paid for as their own use of it is.
+
+- **Kept to the app's tools.** Claude Code gets the app's MCP server and none of its own tools (`--tools ""`): allowing
+  only the app's shell command isn't enough, since it runs commands it judges read-only, such as `ls`, without
+  asking. The Pi family have only their shell, in an empty folder of the app's with the app's command linked into it.
+- **A conversation for each thing the app names**, such as a pull request or a Note, and one for nothing in
+  particular. Each has its own agent, so one answers while you read another; past three, the one used longest ago is
+  ended, and resumed when it's next spoken to. A message sent while the agent answers waits its turn.
+- **Kept between runs**, a JSONL file each, with the agent's session id, so it's shown again and the agent goes on
+  where it left off. oh-my-pi can't resume, so it's told the last of the conversation. New Conversation puts the file
+  aside rather than deleting it.
+
+```rust
+use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Server, Wording};
+
+let panel = cx.new(|cx| AgentPanel::new(AgentSetup {
+    briefing: Briefing { prompt, server: Server { name: "app".into(), command: binary.clone(),
+        args: vec!["mcp".into()], agent_variable: Some("APP_AGENT".into()) } },
+    command: Some(("app".into(), binary.into())),
+    folder: caches.join("agent"),
+    conversations: Some(config.join("conversations")),
+    agent: Rc::new(|cx| settings(cx).agent),
+    wording: Wording::english("Ask about this Note…", "All Notes", "Ask %{agent} about %{topic}.",
+        "Ask %{agent} about any Note.", "Answering… ⌘. stops"),
+    line_height: 1.75,
+    width: None,
+}, window, cx));
+panel.update(cx, |panel, _| panel.look_at(Some("plan.md".into()))); // as the app draws
+```
+
+`AgentEvent::Link` brings back links in an answer to the app's own things (links to the web open by themselves),
+and `AgentEvent::Resized` the width to keep. `stop`, `clear`, `send_in` and `draft` are the panel's Commands and
+what the app does with it; the keys and menus are the app's. Running an agent with no UI is `typecase-agent`:
+`AgentKind`'s arguments, `say` and `hear` for each protocol, and `transcript` for the files.
+
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.11.0" }
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.11.0" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.11.0" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.11.0" } # headless
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.12.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.12.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.12.0" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.12.0" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.12.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

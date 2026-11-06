@@ -1,0 +1,903 @@
+//! The Agent panel: conversations with a coding agent of your own about what the app shows, one for each thing the
+//! app names (a pull request, a Note) and one for nothing in particular. The agent is the program the person already
+//! uses (`typecase_agent::AgentKind`), run headless and signed in as they are, in a folder of the app's with nothing
+//! in it but the app's command, and given only the app's tools.
+//!
+//! Each conversation has an agent of its own, so one can answer while you read another; past [`MOST_RUNNING`], the
+//! one used longest ago is ended and resumed when it's next spoken to. Conversations are kept in files
+//! (`typecase_agent::transcript`), so they're shown again and resumed after a restart.
+//!
+//! The app says what the panel is about through [`AgentSetup`], shows it beside its own view, and tells it what's
+//! being looked at with [`AgentPanel::look_at`]. Links to the app's own things come back as [`AgentEvent::Link`].
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use futures::StreamExt as _;
+use futures::channel::mpsc::unbounded;
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::resizable::{HandleEdge, resize_handle};
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use typecase_agent::transcript::{self, Entry};
+use typecase_agent::{Heard, Session, about, path};
+
+pub use typecase_agent::{AgentKind, Briefing, Server};
+
+/// The most agents left running at once. Past it, the one used longest ago that isn't answering is ended; its
+/// conversation resumes when it's next spoken to, where the agent can resume one.
+pub const MOST_RUNNING: usize = 3;
+
+/// The most of an earlier conversation told to an agent that can't resume it.
+const RECAP: usize = 20;
+
+/// The narrowest the panel can be dragged to, and the least it leaves the rest of the window.
+const NARROWEST: f32 = 260.;
+const LEAVES: f32 = 320.;
+
+/// How an app sets up its Agent panel.
+pub struct AgentSetup {
+    pub briefing: Briefing,
+    /// The app's command, by the name the agent runs it as, and the program it is, usually the app's own binary.
+    /// The Pi family have only their shell, so it's linked into the folder they work in.
+    pub command: Option<(String, PathBuf)>,
+    /// An empty folder of the app's, where agents work, such as one in `~/Library/Caches`.
+    pub folder: PathBuf,
+    /// Where conversations are kept between runs, or none to keep none, as for a screenshot.
+    pub conversations: Option<PathBuf>,
+    /// Which agent the app's settings choose, asked as each message is sent, so a change reaches the next one.
+    pub agent: Rc<dyn Fn(&App) -> AgentKind>,
+    pub wording: Wording,
+    /// The line height answers are read at, as a multiple of the text size.
+    pub line_height: f32,
+    /// The width it starts at, in points, as it was last dragged to; none for its own, which grows with the text.
+    pub width: Option<f32>,
+}
+
+/// What the panel says that's about the app, and how its own words are translated.
+pub struct Wording {
+    /// The input's placeholder, such as "Ask about this pull request…".
+    pub placeholder: String,
+    /// The title of the conversation about nothing in particular, such as "All pull requests".
+    pub general: String,
+    /// Shown in an empty conversation, with `%{agent}` the agent's name and `%{topic}` what it's about.
+    pub empty_topic: String,
+    /// Shown in the empty conversation about nothing in particular, with `%{agent}`.
+    pub empty_general: String,
+    /// The header while the agent answers, naming the app's key to stop it, such as "Answering… ⌘. stops".
+    pub answering: String,
+    /// Translates the panel's own words, given in English with `%{name}` where something goes, which the panel fills
+    /// after. [`Wording::english`] leaves them as they are.
+    pub translate: Rc<dyn Fn(&str) -> String>,
+}
+
+impl Wording {
+    /// The panel's words in English, with the app's.
+    pub fn english(
+        placeholder: impl Into<String>,
+        general: impl Into<String>,
+        empty_topic: impl Into<String>,
+        empty_general: impl Into<String>,
+        answering: impl Into<String>,
+    ) -> Wording {
+        Wording {
+            placeholder: placeholder.into(),
+            general: general.into(),
+            empty_topic: empty_topic.into(),
+            empty_general: empty_general.into(),
+            answering: answering.into(),
+            translate: Rc::new(str::to_string),
+        }
+    }
+
+    /// `english`, translated, with each `(name, value)` put in.
+    fn say(&self, english: &str, values: &[(&str, &str)]) -> String {
+        fill(&(self.translate)(english), values)
+    }
+}
+
+fn fill(text: &str, values: &[(&str, &str)]) -> String {
+    values.iter().fold(text.to_string(), |text, (name, value)| {
+        text.replace(&format!("%{{{name}}}"), value)
+    })
+}
+
+/// What the panel asks of the app.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentEvent {
+    /// A link in an answer to something of the app's, such as `redpen:note/12`. Links to the web open by themselves.
+    Link(SharedString),
+    /// Dragged to a new width, or back to its own with none, for the app to keep.
+    Resized(Option<f32>),
+}
+
+/// What's been said in a conversation, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Said {
+    You(String),
+    Agent(String),
+    Tool { name: String, input: String },
+    Failed(String),
+}
+
+/// An agent's process, while it runs. Dropping it ends the agent.
+struct Running {
+    kind: AgentKind,
+    /// Which start of the agent this is, so the end of one that's been replaced isn't taken for the new one's.
+    start: u64,
+    child: Child,
+    stdin: ChildStdin,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A conversation, with an agent of its own.
+#[derive(Default)]
+struct Thread {
+    said: Vec<Said>,
+    running: Option<Running>,
+    /// Waiting for the agent to finish answering.
+    busy: bool,
+    /// Messages sent while it was answering, said in turn once it's done.
+    waiting: VecDeque<String>,
+    /// The agent's session for this conversation, and which agent it's with.
+    session: Option<(AgentKind, Session)>,
+    /// Lines the agent wrote on stderr lately, to say why it stopped if it does.
+    complaints: Arc<Mutex<String>>,
+    /// When it was last spoken to, by the panel's count of messages.
+    used: u64,
+    /// How much of `said` is in its file.
+    saved: usize,
+    /// Its file couldn't be written, which has been said once.
+    unkept: bool,
+}
+
+/// A conversation's topic, as the app names it, or none for nothing in particular.
+type Topic = Option<String>;
+
+/// What dragging the panel's edge carries, and draws as nothing, since the edge itself follows the pointer.
+#[derive(Clone)]
+struct Resize;
+
+impl Render for Resize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+pub struct AgentPanel {
+    /// Where you type, for the app to focus.
+    pub input: Entity<TextareaState>,
+    setup: AgentSetup,
+    threads: HashMap<Topic, Thread>,
+    /// What the app is showing, whose conversation shows.
+    looking_at: Topic,
+    /// The conversation shown last, to scroll to the end of one on moving to it.
+    shown: Topic,
+    /// Counts messages sent and agents started, to order conversations by use and tell starts apart.
+    clock: u64,
+    scroll: ScrollHandle,
+    width: Option<f32>,
+    _input: Subscription,
+}
+
+impl EventEmitter<AgentEvent> for AgentPanel {}
+
+impl AgentPanel {
+    pub fn new(setup: AgentSetup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let placeholder = setup.wording.placeholder.clone();
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+                .placeholder(placeholder)
+        });
+        let typed = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
+            if let InputEvent::PressEnter { shift: false, .. } = event {
+                let text = input.read(cx).value().trim().to_string();
+                if text.is_empty() || this.busy() {
+                    return;
+                }
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+                this.send(text, cx);
+            }
+        });
+        AgentPanel {
+            input,
+            width: setup.width,
+            setup,
+            threads: HashMap::new(),
+            looking_at: None,
+            shown: None,
+            clock: 0,
+            scroll: ScrollHandle::new(),
+            _input: typed,
+        }
+    }
+
+    /// Shows the conversation about `topic`, or the one about nothing in particular. The app calls it as it draws,
+    /// so it doesn't ask to be drawn again.
+    pub fn look_at(&mut self, topic: Option<String>) {
+        // Read now, so what was said before shows.
+        self.thread(&topic);
+        self.looking_at = topic;
+    }
+
+    /// Starts a message with `text`, for you to finish.
+    pub fn draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.input.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    /// Whether the conversation showing is waiting on its agent.
+    pub fn busy(&self) -> bool {
+        self.threads
+            .get(&self.looking_at)
+            .is_some_and(|thread| thread.busy)
+    }
+
+    /// Sends `message` in the conversation showing.
+    pub fn send(&mut self, message: String, cx: &mut Context<Self>) {
+        self.send_in(self.looking_at.clone(), message, cx);
+    }
+
+    /// Sends `message` in the conversation about `topic`, whether or not it's showing, naming the topic for the agent.
+    /// While its agent is answering, it waits its turn.
+    pub fn send_in(&mut self, topic: Option<String>, message: String, cx: &mut Context<Self>) {
+        if topic == self.looking_at {
+            self.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+        let thread = self.thread(&topic);
+        thread.said.push(Said::You(message.clone()));
+        if thread.busy {
+            thread.waiting.push_back(message);
+        } else {
+            self.deliver(topic.clone(), message, cx);
+        }
+        self.save(&topic);
+    }
+
+    /// Writes `message` to `topic`'s agent, starting it if it isn't running, or if another agent's been chosen since.
+    fn deliver(&mut self, topic: Topic, message: String, cx: &mut Context<Self>) {
+        let kind = (self.setup.agent)(cx);
+        self.clock += 1;
+        let clock = self.clock;
+        let thread = self.thread(&topic);
+        thread.used = clock;
+        if thread
+            .running
+            .as_ref()
+            .is_some_and(|running| running.kind != kind)
+        {
+            thread.running = None;
+        }
+        let mut message = message;
+        if self.threads[&topic].running.is_none() {
+            if let Err(why) = self.start(&topic, kind, cx) {
+                self.thread(&topic).said.push(Said::Failed(why));
+                return;
+            }
+            self.end_spare(&topic);
+            // An agent that can't pick up its session is told what was said before, which it doesn't remember.
+            let thread = self.thread(&topic);
+            let before = thread.said.len().saturating_sub(1);
+            if !kind.resumes() && before > 0 {
+                let earlier: Vec<Entry> = thread.said[..before].iter().map(entry).collect();
+                message = format!(
+                    "Earlier in this conversation, which you don't remember:\n\n{}\n\nNow: {message}",
+                    transcript::recap(&earlier, RECAP)
+                );
+            }
+        }
+        let line = kind.say(&about(&message, topic.as_deref()));
+        let stopped = self.setup.wording.say("The agent stopped listening", &[]);
+        let thread = self.thread(&topic);
+        if let Err(error) = write(thread, &line) {
+            thread.running = None;
+            thread
+                .said
+                .push(Said::Failed(format!("{stopped}: {error}")));
+            return;
+        }
+        thread.busy = true;
+    }
+
+    /// `topic`'s conversation, read from its file the first time it's wanted.
+    fn thread(&mut self, topic: &Topic) -> &mut Thread {
+        let file = self.file(topic);
+        self.threads
+            .entry(topic.clone())
+            .or_insert_with(|| load(file))
+    }
+
+    /// Where `topic`'s conversation is kept, if conversations are.
+    fn file(&self, topic: &Topic) -> Option<PathBuf> {
+        let folder = self.setup.conversations.as_ref()?;
+        Some(transcript::file(folder, topic.as_deref()))
+    }
+
+    /// Adds to `topic`'s file what's been said since it was last saved, except an answer still arriving. If it can't
+    /// be written, the conversation says so once.
+    fn save(&mut self, topic: &Topic) {
+        let file = self.file(topic);
+        let unkept = self
+            .setup
+            .wording
+            .say("This conversation can't be kept", &[]);
+        let Some(thread) = self.threads.get_mut(topic) else {
+            return;
+        };
+        let end = match thread.said.last() {
+            Some(Said::Agent(_)) if thread.busy => thread.said.len() - 1,
+            _ => thread.said.len(),
+        };
+        if end <= thread.saved {
+            return;
+        }
+        let entries: Vec<Entry> = thread.said[thread.saved..end].iter().map(entry).collect();
+        thread.saved = end;
+        if let Some(file) = file
+            && let Err(error) = transcript::append(&file, &entries)
+            && !thread.unkept
+        {
+            thread.unkept = true;
+            thread.said.push(Said::Failed(format!("{unkept}: {error}")));
+        }
+    }
+
+    /// Ends the agents past [`MOST_RUNNING`], those used longest ago first, leaving `keep`'s and any answering.
+    fn end_spare(&mut self, keep: &Topic) {
+        let mut idle: Vec<(u64, Topic)> = self
+            .threads
+            .iter()
+            .filter(|(topic, thread)| thread.running.is_some() && !thread.busy && *topic != keep)
+            .map(|(topic, thread)| (thread.used, topic.clone()))
+            .collect();
+        let running = self
+            .threads
+            .values()
+            .filter(|thread| thread.running.is_some())
+            .count();
+        idle.sort();
+        for (_, topic) in idle.into_iter().take(running.saturating_sub(MOST_RUNNING)) {
+            self.thread(&topic).running = None;
+        }
+    }
+
+    /// Stops the agent answering in the conversation showing. Claude Code has no way to be stopped short, so it's
+    /// ended, and resumed at the next message.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        let topic = self.looking_at.clone();
+        let stopped = self.setup.wording.say("Stopped.", &[]);
+        let thread = self.thread(&topic);
+        if !thread.busy {
+            return;
+        }
+        match thread
+            .running
+            .as_ref()
+            .and_then(|running| running.kind.stop())
+        {
+            Some(line) => {
+                let _ = write(thread, &line);
+            }
+            None => {
+                thread.running = None;
+                thread.said.push(Said::Failed(stopped));
+            }
+        }
+        thread.busy = false;
+        thread.waiting.clear();
+        self.save(&topic);
+        cx.notify();
+    }
+
+    /// Forgets the conversation showing, and ends its agent, so the next message starts a new one. Its file is put
+    /// aside, not deleted, so it can still be read.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.threads.remove(&self.looking_at);
+        if let Some(file) = self.file(&self.looking_at) {
+            let _ = transcript::put_aside(&file, SystemTime::now());
+        }
+        // Read again, it's empty, rather than read when it's next drawn.
+        self.threads
+            .insert(self.looking_at.clone(), Thread::default());
+        cx.notify();
+    }
+
+    /// Starts `kind` for `topic`'s conversation in the app's folder, in the conversation's session, and listens to it
+    /// until it ends. Says why it couldn't.
+    fn start(
+        &mut self,
+        topic: &Topic,
+        kind: AgentKind,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let folder = self.setup.folder.clone();
+        if let Some((name, binary)) = &self.setup.command {
+            path::link_command(&folder, name, binary)
+                .map_err(|error| format!("{}: {error}", folder.display()))?;
+        } else {
+            std::fs::create_dir_all(&folder)
+                .map_err(|error| format!("{}: {error}", folder.display()))?;
+        }
+        let search = path::search_path(&folder.join("bin"));
+        let program = path::find(kind.program(), &search).ok_or_else(|| {
+            self.setup.wording.say(
+                "%{program} isn't installed, or isn't on your shell's PATH",
+                &[("program", kind.program())],
+            )
+        })?;
+        let briefing = self.setup.briefing.clone();
+        let file = self.file(topic);
+        self.clock += 1;
+        let start = self.clock;
+        let thread = self.thread(topic);
+        // A session is the agent's own, so a conversation that changes agent starts a new one.
+        if thread.session.as_ref().is_none_or(|(had, _)| *had != kind) {
+            let session = Session::new();
+            if let Some(file) = &file {
+                let _ = transcript::append(
+                    file,
+                    &[Entry::Session {
+                        agent: kind,
+                        id: session.id.clone(),
+                    }],
+                );
+            }
+            thread.session = Some((kind, session));
+        }
+        let Some((_, session)) = &mut thread.session else {
+            unreachable!("made above");
+        };
+        let mut command = Command::new(&program);
+        command
+            .args(kind.arguments(&briefing, session))
+            .current_dir(&folder)
+            .env("PATH", &search)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // So what it writes through the app's command says who wrote it, as the MCP server's does.
+        if let Some(variable) = &briefing.server.agent_variable {
+            command.env(variable, kind.label());
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("{}: {error}", program.display()))?;
+        session.begun = true;
+        let (Some(stdin), Some(stdout), Some(mut stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err(format!("{} has no pipes", program.display()));
+        };
+
+        let complaints = thread.complaints.clone();
+        complaints.lock().map(|mut text| text.clear()).ok();
+        std::thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(read) = stderr.read(&mut buffer)
+                && read > 0
+            {
+                if let Ok(mut text) = complaints.lock() {
+                    text.push_str(&String::from_utf8_lossy(&buffer[..read]));
+                    // Only the end matters, for saying why it stopped.
+                    if text.len() > 4000 {
+                        let cut = text.ceil_char_boundary(text.len() - 2000);
+                        text.replace_range(..cut, "");
+                    }
+                }
+            }
+        });
+        thread.running = Some(Running {
+            kind,
+            start,
+            child,
+            stdin,
+        });
+
+        let (lines, mut heard) = unbounded::<String>();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if lines.unbounded_send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let topic = topic.clone();
+        cx.spawn(async move |this, cx| {
+            while let Some(line) = heard.next().await {
+                let heard = this.update(cx, |this, cx| this.hear(&topic, start, kind, &line, cx));
+                if heard.is_err() {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| this.ended(&topic, start, cx));
+        })
+        .detach();
+        Ok(())
+    }
+
+    fn hear(
+        &mut self,
+        topic: &Topic,
+        start: u64,
+        kind: AgentKind,
+        line: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let showing = *topic == self.looking_at;
+        let Some(thread) = self.threads.get_mut(topic) else {
+            return;
+        };
+        // An agent that's been replaced, still finishing, has nowhere to say it.
+        if thread
+            .running
+            .as_ref()
+            .is_none_or(|running| running.start != start)
+        {
+            return;
+        }
+        for heard in kind.hear(line) {
+            match heard {
+                Heard::Text(text) => match thread.said.last_mut() {
+                    Some(Said::Agent(reply)) => reply.push_str(&text),
+                    _ => thread.said.push(Said::Agent(text)),
+                },
+                Heard::Tool { name, input } => thread.said.push(Said::Tool { name, input }),
+                Heard::Done => thread.busy = false,
+                Heard::Failed(why) => {
+                    thread.busy = false;
+                    thread.said.push(Said::Failed(why));
+                }
+                Heard::Answer(line) => {
+                    let _ = write(thread, &line);
+                }
+            }
+        }
+        let next = (!thread.busy).then(|| thread.waiting.pop_front()).flatten();
+        if let Some(message) = next {
+            self.deliver(topic.clone(), message, cx);
+        }
+        self.save(topic);
+        if showing {
+            self.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    /// An agent's output has ended: it's stopped, whether asked to or not.
+    fn ended(&mut self, topic: &Topic, start: u64, cx: &mut Context<Self>) {
+        let wording = &self.setup.wording;
+        let Some(thread) = self.threads.get_mut(topic) else {
+            return;
+        };
+        // One ended to make room, for another agent, or by Stop has been said goodbye to already.
+        let Some(running) = thread.running.take_if(|running| running.start == start) else {
+            return;
+        };
+        let complaint = thread
+            .complaints
+            .lock()
+            .map(|text| text.trim().to_string())
+            .unwrap_or_default();
+        let mut why = wording.say("%{agent} stopped.", &[("agent", running.kind.label())]);
+        if !complaint.is_empty() {
+            why.push_str(&format!("\n\n```\n{complaint}\n```"));
+        }
+        thread.said.push(Said::Failed(why));
+        thread.busy = false;
+        // What was waiting is still shown, and can be said again.
+        thread.waiting.clear();
+        self.save(topic);
+        cx.notify();
+    }
+
+    /// Follows a drag of the panel's leading edge, keeping it between its narrowest and what leaves the window room.
+    fn resize(&mut self, event: &DragMoveEvent<Resize>, window: &Window, cx: &mut Context<Self>) {
+        let right = f32::from(event.bounds.right());
+        let widest = (f32::from(window.viewport_size().width) - LEAVES).max(NARROWEST);
+        let width = (right - f32::from(event.event.position.x)).clamp(NARROWEST, widest);
+        self.width = Some(width);
+        cx.emit(AgentEvent::Resized(self.width));
+        cx.notify();
+    }
+}
+
+/// Writes `line` to `thread`'s agent.
+fn write(thread: &mut Thread, line: &str) -> std::io::Result<()> {
+    let Some(running) = &mut thread.running else {
+        return Err(std::io::ErrorKind::NotConnected.into());
+    };
+    writeln!(running.stdin, "{line}")?;
+    running.stdin.flush()
+}
+
+/// Whether `url` is for the web, which opens by itself; anything else is the app's to handle.
+fn for_the_web(url: &str) -> bool {
+    ["https:", "http:", "mailto:"]
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
+}
+
+impl Render for AgentPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.shown != self.looking_at {
+            self.shown = self.looking_at.clone();
+            self.scroll.scroll_to_bottom();
+        }
+        let panel = cx.entity().downgrade();
+        let theme = cx.theme();
+        let kind = (self.setup.agent)(cx);
+        let wording = &self.setup.wording;
+        let reading = relative(self.setup.line_height);
+        let topic = self.looking_at.clone();
+        let thread = self.threads.get(&topic);
+        let busy = thread.is_some_and(|thread| thread.busy);
+        let answering_elsewhere = self
+            .threads
+            .iter()
+            .filter(|(other, thread)| **other != topic && thread.busy)
+            .count();
+        let said: Vec<AnyElement> = thread
+            .map(|thread| thread.said.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .map(|(index, said)| match said {
+                Said::You(text) => h_flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .max_w(relative(0.85))
+                            .px_3()
+                            .py_2()
+                            .rounded_lg()
+                            .bg(theme.secondary)
+                            .line_height(reading)
+                            .child(text.clone()),
+                    )
+                    .into_any_element(),
+                Said::Agent(text) => TextView::markdown(
+                    SharedString::from(format!("agent {topic:?} {index}")),
+                    text.clone(),
+                )
+                .line_height(reading)
+                .selectable(true)
+                .on_link_click({
+                    let panel = panel.clone();
+                    move |url, _, _, cx| {
+                        if for_the_web(url) {
+                            cx.open_url(url);
+                        } else {
+                            let url = url.clone();
+                            let _ = panel.update(cx, |_, cx| cx.emit(AgentEvent::Link(url)));
+                        }
+                    }
+                })
+                .into_any_element(),
+                Said::Tool { name, input } => div()
+                    .text_sm()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.muted_foreground)
+                    .child(if input.is_empty() {
+                        format!("› {name}")
+                    } else {
+                        format!("› {name} {input}")
+                    })
+                    .into_any_element(),
+                Said::Failed(why) => div()
+                    .text_color(theme.danger)
+                    .child(TextView::markdown(
+                        SharedString::from(format!("failed {topic:?} {index}")),
+                        why.clone(),
+                    ))
+                    .into_any_element(),
+            })
+            .collect();
+        let empty = said.is_empty().then(|| {
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(match &topic {
+                    Some(topic) => fill(
+                        &wording.empty_topic,
+                        &[("agent", kind.label()), ("topic", topic)],
+                    ),
+                    None => fill(&wording.empty_general, &[("agent", kind.label())]),
+                })
+        });
+        let title = topic.clone().unwrap_or_else(|| wording.general.clone());
+        let elsewhere = wording.say(
+            "%{count} answering elsewhere",
+            &[("count", &answering_elsewhere.to_string())],
+        );
+        let answering = wording.answering.clone();
+        let edge = resize_handle::<Resize, Resize>("agent-edge", Axis::Horizontal)
+            .inside(HandleEdge::Leading)
+            .on_drag(Resize, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            // A double click gives it back its own width.
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    this.width = None;
+                    cx.emit(AgentEvent::Resized(None));
+                    cx.notify();
+                }
+            }));
+        v_flex()
+            .id("agent")
+            .key_context("AgentPanel")
+            .relative()
+            .h_full()
+            .map(|panel| match self.width {
+                Some(width) => panel.w(px(width)),
+                None => panel.w(rems(26.)),
+            })
+            .flex_none()
+            .border_l_1()
+            .border_color(theme.border)
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<Resize>, window, cx| {
+                    this.resize(event, window, cx);
+                }),
+            )
+            .child(edge)
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_2()
+                    .gap_2()
+                    .justify_between()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_semibold()
+                                    .text_color(theme.foreground)
+                                    .child(title),
+                            )
+                            .child(kind.label()),
+                    )
+                    .when(busy, |header| header.child(answering))
+                    .when(!busy && answering_elsewhere > 0, |header| {
+                        header.child(elsewhere)
+                    }),
+            )
+            .child(
+                v_flex()
+                    .id("agent-said")
+                    .flex_1()
+                    .min_h_0()
+                    .px_4()
+                    .pb_3()
+                    .gap_4()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(empty)
+                    .children(said),
+            )
+            .child(
+                div()
+                    .p_2()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(Textarea::new(&self.input)),
+            )
+    }
+}
+
+/// A conversation as its file has it, with its agent's session to go on with; empty if there's no file, or it
+/// can't be read.
+fn load(file: Option<PathBuf>) -> Thread {
+    let Some(file) = file else {
+        return Thread::default();
+    };
+    let entries = transcript::read(&file).unwrap_or_default();
+    let said: Vec<Said> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Session { .. } => None,
+            Entry::You(text) => Some(Said::You(text.clone())),
+            Entry::Agent(text) => Some(Said::Agent(text.clone())),
+            Entry::Tool { name, input } => Some(Said::Tool {
+                name: name.clone(),
+                input: input.clone(),
+            }),
+            Entry::Failed(why) => Some(Said::Failed(why.clone())),
+        })
+        .collect();
+    Thread {
+        saved: said.len(),
+        said,
+        // Begun, so it's resumed, not started again.
+        session: transcript::session(&entries)
+            .map(|(agent, id)| (agent, Session { id, begun: true })),
+        ..Thread::default()
+    }
+}
+
+/// How `said` is kept.
+fn entry(said: &Said) -> Entry {
+    match said {
+        Said::You(text) => Entry::You(text.clone()),
+        Said::Agent(text) => Entry::Agent(text.clone()),
+        Said::Tool { name, input } => Entry::Tool {
+            name: name.clone(),
+            input: input.clone(),
+        },
+        Said::Failed(why) => Entry::Failed(why.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Said, entry, fill, for_the_web, load};
+    use typecase_agent::transcript;
+
+    #[test]
+    fn the_panels_words_are_filled_in_after_they_are_translated() {
+        assert_eq!(
+            fill(
+                "Ask %{agent} about %{topic}.",
+                &[("agent", "Pi"), ("topic", "plan.md")]
+            ),
+            "Ask Pi about plan.md."
+        );
+    }
+
+    #[test]
+    fn links_to_the_web_open_and_the_rest_go_to_the_app() {
+        assert!(for_the_web("https://example.com"));
+        assert!(for_the_web("mailto:sam@example.com"));
+        assert!(!for_the_web("redpen:note/12"));
+    }
+
+    #[test]
+    fn a_conversation_is_read_back_as_it_was_said_and_its_session_resumed() {
+        let folder = std::env::temp_dir().join(format!("typecase-panel-{}", std::process::id()));
+        let file = transcript::file(&folder, Some("acme/api#12"));
+        let said = [
+            Said::You("What changed?".into()),
+            Said::Tool {
+                name: "diff".into(),
+                input: String::new(),
+            },
+            Said::Agent("The pool.".into()),
+        ];
+        transcript::append(
+            &file,
+            &[typecase_agent::transcript::Entry::Session {
+                agent: typecase_agent::AgentKind::Pi,
+                id: "s1".into(),
+            }],
+        )
+        .unwrap();
+        transcript::append(&file, &said.iter().map(entry).collect::<Vec<_>>()).unwrap();
+        let thread = load(Some(file));
+        assert_eq!(thread.said, said);
+        assert_eq!(thread.saved, 3);
+        let (agent, session) = thread.session.unwrap();
+        assert_eq!(agent, typecase_agent::AgentKind::Pi);
+        assert!(session.begun, "resumed, not begun again");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

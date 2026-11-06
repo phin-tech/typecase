@@ -1,0 +1,14 @@
+[package]
+name = "typecase-agent"
+description = "Running a coding agent of your own headless (Claude Code, Pi, oh-my-pi or Pi in Go), kept to an app's own tools, and keeping its conversations, with no UI dependency."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
