@@ -124,10 +124,10 @@ Arrows move a day or a week, Page Up and Page Down a month, Return chooses, Esca
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.9.0" }
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.9.0" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.9.0" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.9.0" } # headless
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.10.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.10.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.10.0" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.10.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to
@@ -140,9 +140,49 @@ It changes nothing an app doesn't ask for; [vendor/README.md](vendor/README.md) 
 
 ## Theme
 
-Call `typecase::theme::init(cx)` after `gpui_kit::init(cx)` and before opening windows.
-It installs the shared cream/charcoal palette in both appearances and applies the current one.
-Apps choose the appearance and manage their text scaling; views use `cx.theme()`.
-`typecase::theme::init_with(cx, |theme| …)` lets an app add to each theme first, such as its fonts or syntax colours.
-A colour key the kit doesn't know is dropped silently (links are `link`, not `link.foreground`), so test that a new one arrives.
-The palette is compiled into the library from `assets/theme.json`.
+Call `typecase::theme::init(cx)` after `gpui_kit::init(cx)` and before opening windows. It installs the bundled
+themes and shows Typecase's cream/charcoal pair in the current appearance. Views use `cx.theme()`; apps manage their
+text scaling.
+
+| Family      | Light               | Dark                                  |
+| ----------- | ------------------- | ------------------------------------- |
+| Typecase    | `Typecase Light`    | `Typecase Dark`                       |
+| Gruvppuccin | `Gruvppuccin Light` | `Gruvppuccin Dark`                    |
+| Nightbrew   | (none)              | `Nightbrew Cove`                      |
+
+What's shown is a `ThemeSettings`: an `Appearance` (`Light`, `Dark` or `System`) and a theme for each mode, so light
+can be Gruvppuccin while dark is Nightbrew. Its fields are plain for saving; `Appearance::name`/`from_name` read and
+write it as text. A name that isn't installed, or is for the other mode, falls back to Typecase's.
+
+```rust
+use typecase::theme::{self, Appearance, ThemeSettings};
+
+theme::init(cx);
+theme::apply(ThemeSettings { appearance: Appearance::System, light: "Gruvppuccin Light".into(),
+    dark: "Nightbrew Cove".into() }, cx);
+theme::on_change(cx, |settings, cx| save(settings, cx)); // after any change, from code or the picker
+
+// In each window's root view, while it lives:
+self._appearance = theme::follow_system(window, cx);
+```
+
+`set_appearance` and `set_theme(mode, name)` change one part. `themes(mode)` lists what's installed for a mode,
+including any theme the app loads into gpui-kit's `ThemeRegistry` itself.
+
+The controls hold no state of their own; render them where they're wanted:
+
+- `ThemePicker::new(id)`: a settings section with the appearance and a row of swatches for each mode.
+- `AppearanceSwitch::new(id)`: Light, Dark and System as one segmented control, each with a sun, moon or monitor;
+  `.icons_only()` leaves the names to tooltips, for a toolbar. `Appearance::icon()` gives the icon alone. The icons
+  are Lucide's (ISC, `assets/icons/LICENSE-LUCIDE`), carried in Typecase so apps needn't add them.
+- `ThemeSwatch::new(name)`: a card in a theme's own colours; clicking it chooses the theme for its mode.
+
+`typecase::theme::init_with(cx, |theme| …)` lets an app add to every theme it shows, such as its fonts or syntax
+colours; it sees each theme as it's switched to. A colour key the kit doesn't know is dropped silently (links are
+`link`, not `link.foreground`), so test that a new one arrives.
+
+The themes are compiled into the library from `assets/themes/`. Gruvppuccin and Nightbrew Cove are made from the
+MIT-licensed palettes of [Gruvppuccin](https://github.com/sandboxws/gruvppuccin) and
+[Nightbrew](https://github.com/urtaav/nightbrew-theme); their licences are in
+[assets/themes/LICENSES.md](assets/themes/LICENSES.md). Every bundled theme is tested for text and status colours
+at 4.5:1 or better.

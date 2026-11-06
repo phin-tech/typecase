@@ -5,7 +5,8 @@
 //! - [`filter_bar`]: a search box whose filters are pills, with suggestions as you type and a `+ Filter` menu.
 //! - [`leader`]: a Spacemacs-style leader menu and its which-key panel. The menu itself is `typecase-leader`,
 //!   which has no UI dependency.
-//! - [`theme`]: the shared cream and charcoal palette.
+//! - [`theme`]: the shared themes (Typecase, Gruvppuccin, Nightbrew Cove), switching between them and
+//!   light, dark or the system's, and a picker to do it with.
 
 pub mod date_prompt;
 pub mod filter_bar;
