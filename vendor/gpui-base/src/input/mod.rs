@@ -61,6 +61,9 @@ mod mode;
 mod movement;
 #[path = "base/native.rs"]
 mod native;
+// TYPECASE: text shown in place of part of a line.
+#[path = "base/replacements.rs"]
+mod replacements;
 #[path = "base/rope_ext.rs"]
 mod rope_ext;
 mod scrollbar_presentation;

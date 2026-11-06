@@ -443,6 +443,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) text: Rope,
     // TYPECASE: columns each line is shown indented by, without being in the text.
     line_indents: Vec<usize>,
+    // TYPECASE: text shown in place of ranges of the text, each within one line, sorted and apart.
+    replacements: Vec<(std::ops::Range<usize>, SharedString)>,
     // TYPECASE: the most columns a line holds before it wraps, however wide the window.
     pub(super) wrap_column: Option<usize>,
     // TYPECASE: numbers other lines by how far they are from the cursor's.
@@ -1018,6 +1020,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             disabled: false,
             readonly: false,
             line_indents: Vec::new(),
+            replacements: Vec::new(),
             wrap_column: None,
             relative_line_numbers: false,
             cursor_head: None,
@@ -1456,6 +1459,63 @@ impl<M: InputModeKind> InputBaseState<M> {
             self.line_indents = line_indents;
             cx.notify();
         }
+    }
+
+    // TYPECASE: shows other text in place of part of a line, keeping the line's highlighting.
+    /// Draws each replacement's text in place of its range of the text, which stays as it is: a Task's title over
+    /// the id that names it, say. Each range is within one line, on character boundaries. The line holding the
+    /// cursor, or any of a selection, shows its own text, since that's what's edited there. Ranges count in the
+    /// text, so they're set again whenever it changes. Replacements longer than what they replace can run past
+    /// where the line wraps.
+    pub fn set_replacements(
+        &mut self,
+        replacements: Vec<(std::ops::Range<usize>, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut replacements = replacements;
+        replacements.sort_by_key(|(range, _)| range.start);
+        // Overlapping, empty or past the end, a replacement can't be drawn, so it's dropped.
+        let mut end = 0;
+        replacements.retain(|(range, _)| {
+            let fits = range.start >= end
+                && range.start < range.end
+                && range.end <= self.text.len()
+                && self.text.is_char_boundary(range.start)
+                && self.text.is_char_boundary(range.end);
+            if fits {
+                end = range.end;
+            }
+            fits
+        });
+        if self.replacements != replacements {
+            self.replacements = replacements;
+            cx.notify();
+        }
+    }
+
+    pub fn replacements(&self) -> &[(std::ops::Range<usize>, SharedString)] {
+        &self.replacements
+    }
+
+    /// The replacements to draw on `line`, as ranges within it: none on the cursor's line or a selected one, or in
+    /// a one-line input.
+    pub(super) fn replacements_on(&self, line: usize) -> Vec<(std::ops::Range<usize>, SharedString)> {
+        if self.replacements.is_empty() || self.is_single_line() {
+            return vec![];
+        }
+        let selected = self.selected_range();
+        let rows = self.text.offset_to_point(selected.start.min(self.text.len())).row
+            ..=self.text.offset_to_point(selected.end.min(self.text.len())).row;
+        if line == self.number_origin() || rows.contains(&line) {
+            return vec![];
+        }
+        let start = self.text.line_start_offset(line);
+        let end = start + self.text.slice_line(line).len();
+        self.replacements
+            .iter()
+            .filter(|(range, _)| range.start >= start && range.end <= end)
+            .map(|(range, with)| (range.start - start..range.end - start, with.clone()))
+            .collect()
     }
 
     // TYPECASE: wraps lines at `column` columns, or at the window's edge if that comes first.
@@ -5536,7 +5596,43 @@ mod tests {
             assert!(!state.relative_line_numbers);
             assert_eq!(state.wrap_column, None);
             assert!(state.line_indents().is_empty());
+            assert!(state.replacements().is_empty());
         });
+    }
+
+    // TYPECASE: replacements are drawn on every line but the one being edited.
+    #[gpui::test]
+    fn a_replacement_shows_on_every_line_but_the_cursors_and_drops_what_cant_be_drawn(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let (state, cx) =
+            cx.add_window_view(|window, cx| crate::input::EditorState::new(window, cx));
+        // `k3f9` is at 19..23, on the second line.
+        let text = "One\n- Ship depends:k3f9\n";
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_value(text, window, cx);
+                state.set_replacements(
+                    vec![
+                        (19..23, "Get sign-off".into()),
+                        // Overlapping the first, and past the end: neither can be drawn.
+                        (20..22, "x".into()),
+                        (40..44, "y".into()),
+                    ],
+                    cx,
+                );
+                state.set_cursor_head(Some(0), cx);
+            });
+        });
+        state.read_with(cx, |state, _| {
+            assert_eq!(state.replacements().len(), 1);
+            assert_eq!(state.replacements_on(1), vec![(15..19, "Get sign-off".into())]);
+            assert!(state.replacements_on(0).is_empty());
+        });
+        // On the line, the cursor sees what it edits.
+        cx.update(|_, cx| state.update(cx, |state, cx| state.set_cursor_head(Some(20), cx)));
+        state.read_with(cx, |state, _| assert!(state.replacements_on(1).is_empty()));
     }
 
     #[gpui::test]

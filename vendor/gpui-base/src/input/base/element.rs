@@ -2546,6 +2546,8 @@ impl<M: InputModeKind> TextElement<M> {
 
             let mut wrapped_lines: SmallVec<[ShapedLine; 1]> = SmallVec::with_capacity(1);
             let mut line_has_background = false;
+            // TYPECASE: text shown in place of part of the line.
+            let replaced = state.replacements_on(buffer_line);
 
             for range in &line_item.wrapped_lines {
                 let line_runs = runs_for_range(runs, run_offset, &range);
@@ -2562,9 +2564,24 @@ impl<M: InputModeKind> TextElement<M> {
                 let sub_line: SharedString = line_text[range.clone()].to_string().into();
                 let line_runs =
                     align_runs_to_char_boundaries(&sub_line, &line_runs).unwrap_or(line_runs);
-                let mut shaped_line = window
-                    .text_system()
-                    .shape_line(sub_line, font_size, &line_runs, None);
+                let mut shaped_line =
+                    window
+                        .text_system()
+                        .shape_line(sub_line.clone(), font_size, &line_runs, None);
+                // TYPECASE: replacements wholly on this part of the line, counted from its start.
+                let here: Vec<_> = replaced
+                    .iter()
+                    .filter(|(at, _)| at.start >= range.start && at.end <= range.end)
+                    .map(|(at, with)| (at.start - range.start..at.end - range.start, with.clone()))
+                    .collect();
+                super::replacements::draw_in_place(
+                    &mut shaped_line,
+                    &sub_line,
+                    &line_runs,
+                    &here,
+                    font_size,
+                    window,
+                );
                 expand_tabs(&mut shaped_line, tab_stop);
 
                 line_has_background |= has_background(&line_runs);

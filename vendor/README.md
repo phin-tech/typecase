@@ -24,6 +24,9 @@ Nothing, for an input that doesn't ask. It adds:
 - Lines shown indented without the indent being in the text (`set_line_indents`), and a wrap column
   (`set_wrap_column`).
 - Relative line numbers counted from a cursor the app keeps (`set_relative_line_numbers`, `set_cursor_head`).
+- Other text shown in place of part of a line (`set_replacements`), keeping the line's highlighting: a Task's title
+  over the id that names it. The cursor's line and selected ones show their own text, and positions still count in
+  the text.
 - The default text view style, public, so an app can refine it (`TextViewDefaults::style`).
 
 And two behaviours, off unless asked for, which a modal editor wants:
