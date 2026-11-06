@@ -76,6 +76,10 @@
             "color": "#6B7385",
             "font_style": "italic"
           },
+          "comment.doc": {
+            "color": "#6B7385",
+            "font_style": "italic"
+          },
           "constant": {
             "color": "#FFB86B"
           },
