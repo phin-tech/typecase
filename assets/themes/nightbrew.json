@@ -52,6 +52,67 @@
         "window.border": "#23262F",
         "title_bar.background": "#111318",
         "title_bar.border": "#23262F"
+      },
+      "highlight": {
+        "editor.foreground": "#DDE3EE",
+        "editor.background": "#16181E",
+        "editor.gutter.background": "#16181E",
+        "editor.line_number": "#8A93A6",
+        "editor.active_line_number": "#DDE3EE",
+        "editor.active_line.background": "#1C1F27",
+        "editor_foreground": "#DDE3EE",
+        "editor_background": "#16181E",
+        "editor_line_number": "#8A93A6",
+        "editor_active_line_number": "#DDE3EE",
+        "editor_active_line": "#1C1F27",
+        "syntax": {
+          "attribute": {
+            "color": "#B79CFF"
+          },
+          "boolean": {
+            "color": "#FFB86B"
+          },
+          "comment": {
+            "color": "#6B7385",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#FFB86B"
+          },
+          "constructor": {
+            "color": "#B79CFF"
+          },
+          "function": {
+            "color": "#6CB6FF"
+          },
+          "keyword": {
+            "color": "#FF7AB6"
+          },
+          "number": {
+            "color": "#FFB86B"
+          },
+          "property": {
+            "color": "#DDE3EE"
+          },
+          "string": {
+            "color": "#7EE0B5"
+          },
+          "string.escape": {
+            "color": "#FFB86B"
+          },
+          "tag": {
+            "color": "#FF7AB6"
+          },
+          "title": {
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#B79CFF"
+          },
+          "variable.special": {
+            "color": "#F5E29A"
+          }
+        }
       }
     }
   ]
