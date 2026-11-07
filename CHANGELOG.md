@@ -1,0 +1,172 @@
+# Changelog
+
+What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
+them from the tag of the same name, `v0.14.0`.
+
+## 0.14.0 — 2026-11-07
+
+### Added
+
+- **Lists the app searches itself.** `Source::searched()` makes a palette list a query box, as Microfiche's is: the
+  palette says what's typed after the prefix as `PaletteEvent::Query(text)` and shows the commands the app gives
+  `set_commands` in its order, without matching them again. `add_commands` adds results that come in later, and
+  `search()` says what's typed now, to drop ones for a query since changed.
+- Suggestions for the word being typed (`set_suggestions`): Tab takes the chosen one, Left and Right choose, and a
+  word ending in `:` waits for its value.
+- Finished words show as chips, which the app can name (`set_chips`, as `due before Friday` for `due:<fri`) and a
+  click takes out.
+- Lines of preview under the list (`set_preview`), in any list.
+- `PaletteEvent::Moved(target)` when a key moves the selection, so a preview can follow it.
+- `CommandPalette::searched()` for a palette that's only a query box, and `set_query` to open it on a saved query.
+
+### Changed
+
+- `PaletteEvent` has two more variants, `Query` and `Moved`, and every palette says `Moved`, not only one with a
+  searched list. A `match` on it needs arms for them, or a `_ => {}`.
+
+## 0.13.2 — 2026-11-07
+
+### Added
+
+- **Sources for the command palette.** `.source(Source::new('#', "headings", headings))` adds a list shown once its
+  prefix is typed first. The prefix isn't searched for, and deleting it brings the commands back.
+- What a command carries is the app's own type: `CommandPalette<Target>` says `PaletteEvent::Run(Target::…)`. It's
+  still a `String` unless the app says otherwise.
+- Keys of a list's own: `.key("ctrl-d", "done", "task.done")` says `PaletteEvent::Key { action, command }` with the
+  selected command. `set_notice` shows why a key did nothing, until what's typed changes.
+- `.narrow('@', "event")` keeps only commands of that `.kind(..)` when the sigil is typed after the prefix.
+- Nesting: a command's `.depth(n)` puts the deeper ones after it under it. Tab goes in, Shift-Tab or Backspace with
+  nothing typed comes out to what was typed.
+- A line under the list says what the keys do there and which prefixes there are. `set_title` renames the list
+  showing.
+
+### Changed
+
+- `PaletteEvent` has a `Key` variant, so a `match` on it needs an arm for it.
+- `set_commands` replaces the list showing, which is the commands unless a prefix is typed.
+
+## 0.13.1 — 2026-11-06
+
+### Changed
+
+- Every bundled theme colours doc comments, as Microfiche's own copy did, so Microfiche can take all its syntax
+  colours from here.
+
+## 0.13.0 — 2026-11-06
+
+### Added
+
+- A command palette (`palette::CommandPalette`) that finds the app's commands by a few letters of their names, and a
+  keyboard help sheet (`help::KeyHelp`) narrowed by typing. Both fill from the leader tree. From Microfiche.
+- `typecase_query::fuzzy_match` says which chars matched; `Binding::entries` lists every leader action with its keys.
+- Relative times (`RelativeTime`, `Moment::relative_to`), a Repeat prompt (`RepeatPrompt`, `read_interval`,
+  `Moment::repeats`) and a quick-add line (`QuickAdd`, `typecase_query::capture`). From Microfiche.
+- Toasts with Undo (`toast`), a settings window (`settings`) and saved searches (`SavedSearches`).
+- Themes have syntax colours, take the keyboard and preview on hover in the picker, choose a family for both modes at
+  once, load from a watched folder, test their contrast, save with the `serde` feature, and come with leader
+  commands.
+
+### Fixed
+
+- A later change to gpui-kit's `ThemeRegistry` no longer drops the app's refinements from the shown theme.
+
+## 0.12.1 — 2026-11-06
+
+### Fixed
+
+- The Agent panel hears oh-my-pi finish answering (`session_settled`), so it takes a second message. Any
+  `…_settled` event counts.
+
+## 0.12.0 — 2026-11-06
+
+### Added
+
+- An Agent panel (`agent`) and `typecase-agent`, running the person's own Claude Code, Pi, oh-my-pi or Pi in Go,
+  kept to the app's tools. A conversation for each thing the app names, at most three running, kept between runs.
+  From Red Pen.
+
+## 0.11.0 — 2026-11-06
+
+### Added
+
+- The patched editor shows other text in place of part of a line (`set_replacements`), keeping its highlighting and
+  positions. The cursor's line and selected ones show their own text.
+
+## 0.10.0 — 2026-11-06
+
+### Added
+
+- Gruvppuccin (light and dark) and Nightbrew Cove (dark) themes beside Typecase's pair.
+- `ThemeSettings`, `theme::apply`, `theme::on_change` and `follow_system`, with `ThemePicker`, `AppearanceSwitch` and
+  `ThemeSwatch` to choose them. Every bundled theme is tested for contrast at 4.5:1.
+
+## 0.9.0 — 2026-11-05
+
+### Added
+
+- The Date prompt (`DatePrompt`), from Microfiche. `typecase-dates` gains `leading_date`, `Moment::short` and
+  `Moment::now` behind the `clock` feature.
+
+## 0.8.0 — 2026-11-05
+
+### Added
+
+- `typecase-dates` reads dates as people type them: `fri 3pm`, `+2w`, `in two weeks`, `+2h`, and Repeat intervals
+  (`is_interval`, `Moment::after`). From Microfiche.
+
+## 0.7.0 — 2026-11-05
+
+### Added
+
+- `typed_words` and `words` in `typecase-query`, splitting text as the filter bar reads it while it's typed.
+
+## 0.6.0 — 2026-11-05
+
+### Added
+
+- The filter bar's reading moves to `typecase-query`, with no UI dependency.
+- Ordered kinds compare (`due:<fri`, `Op::Before`), kinds can list words that stand alone (`open` for `is:open`), and
+  `Kind::any` takes every key no other kind has.
+
+## 0.5.0 — 2026-11-05
+
+### Added
+
+- `Filters::query` writes the filters as text and `Filters::from_query` reads it back. A value in quotes may have
+  spaces: `label:"good first issue"`.
+
+## 0.4.0 — 2026-11-04
+
+### Added
+
+- Filters and words that leave things out (`-key:value`, `!word`, `NOT …`) and phrases in quotes.
+- A which-key panel for a leader other than Space.
+- The patched gpui-base, carried for every app with one `[patch.crates-io]` line. Its behaviour changes are off
+  unless an input asks.
+
+## 0.3.0 — 2026-11-04
+
+### Added
+
+- `theme::init_with` lets an app add its fonts and syntax colours to both themes.
+
+### Fixed
+
+- Links use the theme's link colour, not the accent.
+
+## 0.2.0 — 2026-11-04
+
+### Added
+
+- The shared theme, the cream and charcoal palette in light and dark.
+- A leader menu (`typecase-leader`) and its which-key panel, from Microfiche. The repository is a workspace.
+
+### Fixed
+
+- The filter bar shows suggestions whenever it has focus.
+
+## 0.1.0 — 2026-11-04
+
+### Added
+
+- A filter bar with pills, from Twisted Pair's Stream filter.
