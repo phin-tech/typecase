@@ -16,6 +16,7 @@
 
 pub mod acp;
 pub mod path;
+pub mod registry;
 pub mod transcript;
 
 use serde::{Deserialize, Serialize};
@@ -34,8 +35,8 @@ pub enum AgentKind {
     Acp,
 }
 
-/// An agent that speaks the Agent Client Protocol, by the command the person or the app gives: `gemini
-/// --experimental-acp`, `claude-agent-acp`, `codex-acp`.
+/// An agent that speaks the Agent Client Protocol, by the command the person or the app gives: `gemini --acp`,
+/// `opencode acp`, or one [`registry::prepare`] made ready from the ACP registry.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AcpAgent {
     /// What it's called in the panel: `Gemini`.
@@ -43,6 +44,9 @@ pub struct AcpAgent {
     /// The program, found on the agent's `PATH` if it isn't a path, and its arguments.
     pub command: String,
     pub args: Vec<String>,
+    /// What it's run with in its environment besides the panel's own.
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
 }
 
 /// The app's MCP server, which is all Claude Code may use.

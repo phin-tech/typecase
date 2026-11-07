@@ -532,6 +532,9 @@ impl AgentPanel {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(acp) = &acp {
+            command.envs(&acp.env);
+        }
         // So what it writes through the app's command says who wrote it, as the MCP server's does.
         if let Some(variable) = &briefing.server.agent_variable {
             command.env(variable, &label);

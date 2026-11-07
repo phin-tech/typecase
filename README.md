@@ -368,10 +368,15 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   (Pi 1.x): the app's server is written into the folder they work in (`.pi/mcp.json`, `.pig/mcp.json`), which is
   trusted for the run (`--approve`), and only its tools are allowed (`--tools 'mcp__app__*'`). An older Pi has only
   its shell, in that folder with the app's command linked into it.
-- **Any ACP agent**, as `AgentKind::Acp`: the app's settings name its command, as an `AcpAgent` (`Gemini`, `gemini
-  --experimental-acp`; Claude through `claude-agent-acp`; Codex through `codex-acp`), given by `AgentSetup::acp`. It
-  gets the app's MCP server and its briefing before the first message, and is refused permission for anything but
-  the app's own tools, though what it does without asking is its own.
+- **Any ACP agent**, as `AgentKind::Acp`: the app's settings name its command, as an `AcpAgent`, given by
+  `AgentSetup::acp`. It gets the app's MCP server, its briefing as its system prompt if it takes one (or else before
+  the first message), and is refused permission for anything but the app's own tools, though what it does without
+  asking is its own. An agent that needs signing in says how.
+- **From the ACP registry**, the list editors such as Zed show: `typecase_agent::registry::Registry::fetch(cache)`
+  reads it (an hour old at most), and `registry::prepare(agent, folder, search)` makes one ready as an `AcpAgent`, off
+  the main thread, when it's chosen. An npm agent (Codex, Claude) is installed once into a folder of its own at the
+  registry's version and run with `node`, as Zed does; a binary one (OpenCode, Cursor) is the one on the `PATH`, or
+  else downloaded, checked against its sha256 and unpacked; a Python one is run by `uvx`.
 - **A conversation for each thing the app names**, such as a pull request or a Note, and one for nothing in
   particular. Each has its own agent, so one answers while you read another; past three, the one used longest ago is
   ended, and resumed when it's next spoken to. A message sent while the agent answers waits its turn.
