@@ -128,7 +128,43 @@ cx.subscribe_in(&palette, window, |this, _, event, window, cx| match event {
 
 Up and Down, or `ctrl-p` and `ctrl-n`, move; Return runs; Escape or `ctrl-g` dismisses; clicking a command runs it.
 It shows 14 at a time and scrolls to keep the selected one in sight; `.with_rows(n)` changes that. `set_commands`
-replaces the list and keeps what's typed.
+replaces the list showing and keeps what's typed.
+
+### Sources
+
+An app can give the palette more lists than its commands, each a `Source` shown once its prefix is typed first: `#`
+for headings, `/` for notes. The prefix isn't searched for, so `#intro` finds `Introduction`, and deleting it brings
+the commands back. Which lists there are and what they hold is the app's; the palette only matches, shows and says
+what was chosen.
+
+- What a command carries is the app's own type: `CommandPalette<Target>` says `PaletteEvent::Run(Target::Heading(4))`.
+  It's an action's name, a `String`, unless the app says otherwise.
+- `.key("ctrl-d", "done", "task.done")` makes a key say `PaletteEvent::Key { action, command }` with the selected
+  command's target, while that list shows. The palette's own keys come first. `set_notice` shows why a key did
+  nothing, until what's typed changes.
+- `.narrow('@', "event")` keeps only the commands of that `.kind(..)` when `@` is typed after the prefix.
+- A command's `.depth(n)` nests the deeper ones straight after it under it, as subheadings are. Tab goes into them,
+  with the title showing where, and Shift-Tab, or Backspace with nothing typed, comes back out to what was typed.
+- The line under the list says what the keys do there, and with nothing chosen, which prefixes there are.
+
+```rust
+use typecase::palette::{Command, CommandPalette, PaletteEvent, Source};
+
+#[derive(Clone)]
+enum Target { Action(String), Heading(usize), Task(usize) }
+
+let palette = cx.new(|cx| {
+    CommandPalette::new("run", commands, window, cx) // Vec<Command<Target>>
+        .source(Source::new('#', "headings", headings).key("ctrl-l", "link here", "link"))
+        .source(Source::new('!', "agenda", agenda).narrow('@', "event").key("ctrl-d", "done", "task.done"))
+});
+cx.subscribe_in(&palette, window, |this, palette, event, window, cx| match event {
+    PaletteEvent::Run(target) => this.go(target, window, cx),
+    PaletteEvent::Key { action, command } => this.act(action, command.as_ref(), palette, cx),
+    PaletteEvent::Dismissed => this.focus_editor(window, cx),
+})
+.detach();
+```
 
 The matching has no UI dependency: `typecase_query::fuzzy_match(query, text)` gives a score and the chars that
 matched, and `Fuzzy::ranges(text)` gives them as byte ranges to highlight.

@@ -9,8 +9,9 @@
 //! - [`help`]: a sheet of every shortcut, in sections from the leader tree and the app, narrowed by typing.
 //! - [`leader`]: a Spacemacs-style leader menu and its which-key panel. The menu itself is `typecase-leader`,
 //!   which has no UI dependency.
-//! - [`palette`]: a command palette, finding the app's commands by a few letters of their names. The matching is
-//!   `typecase-query`'s `fuzzy`, which has no UI dependency.
+//! - [`palette`]: a command palette, finding the app's commands by a few letters of their names, with more lists the
+//!   app chooses by a prefix, keys of their own and nesting. The matching is `typecase-query`'s `fuzzy`, which has no
+//!   UI dependency.
 //! - [`quick_add`]: a line to add something by typing it all at once, as `Pay rent fri 3pm +home due:+2w`, showing
 //!   what it understood as it's typed. Reading the line is `typecase_query::capture`, which has no UI dependency.
 //! - [`relative_time`]: a time said from now, as `3 min ago` or `in 2 days`, said again as the minutes pass. Saying
