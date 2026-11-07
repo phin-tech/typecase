@@ -449,6 +449,38 @@ frame.update(cx, |frame, cx| frame.show("Accounts", cx));
 What a section changes, and saving it, are the app's. Microfiche's settings are a TOML file it reads at start
 and opens to edit, with completion; nothing there was general enough to bring.
 
+## Welcome
+
+`typecase::welcome` is a few steps shown at a first launch, and again from the Help menu, from Red Pen's, made
+general. The app gives each `Step` a title and what to draw; the window around them is gpui-kit's parts:
+
+- A `Stepper` across the top shows where you are, and a click on a step goes to it.
+- The steps are on a `Carousel`, which slides between them and takes ← and → and a trackpad's swipe.
+- Back and Next under them, Next being Done at the last, which says `WelcomeEvent::Done` and closes the window.
+  Return is Next too, unless a control in the step has the keyboard.
+- `KeyList` lists the keys worth knowing first as gpui-kit's `Kbd`s. `KeyLine::action(a)` looks the key up in the
+  keymap as it's drawn, so it says what the key is now; `KeyLine::keys("space f s")` takes keys as the keymap writes
+  them, `secondary` meaning `cmd` on a Mac, for keys it doesn't hold, such as a vim mode's.
+
+```rust
+use typecase::welcome::{self, KeyLine, KeyList, Step};
+
+let steps = vec![
+    Step::new("Two Lists", |_, cx| lists(cx)), // drawn each frame, so it can follow the app's state
+    Step::new("Keys", |_, _| {
+        KeyList::new()
+            .context("MainView")
+            .line(KeyLine::new("Find any command by name").action(OpenPalette))
+            .line(KeyLine::new("Every command, a key at a time").keys("space"))
+    }),
+];
+welcome::open_window("Welcome to Red Pen", steps, cx)?; // or brings forward the one open
+```
+
+When to show it, and remembering that it was shown, are the app's. An app whose actions are handled by its views
+puts a `WelcomeFrame` in a view of its own that handles them, in a window opened with `welcome::window_options`, as
+Red Pen does so `cmd-q` works there too.
+
 ## Using it
 
 ```toml

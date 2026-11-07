@@ -28,6 +28,8 @@
 //!   light, dark or the system's, and a picker to do it with.
 //! - [`toast`]: a few words in a corner about what just happened, such as `Archived 3`, with a button
 //!   such as Undo. They go by themselves, but not while the pointer is over them.
+//! - [`welcome`]: a few steps shown at a first launch, on gpui-kit's Stepper and Carousel, with a list of the keys
+//!   worth knowing first as gpui-kit's Kbds, from the keymap. When to show it is the app's.
 
 pub mod agent;
 pub mod date_prompt;
@@ -43,6 +45,7 @@ pub mod saved_searches;
 pub mod settings;
 pub mod theme;
 pub mod toast;
+pub mod welcome;
 
 pub use date_prompt::{DateEvent, DatePrompt};
 pub use filter_bar::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind, Op, Search};
