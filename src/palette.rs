@@ -5,8 +5,16 @@
 //! to run as a [`PaletteEvent`]. The commands can come straight from a leader tree with [`Command::from_leader`],
 //! each showing its keys, and the app adds its own beside them.
 //!
+//! An app can give it more lists than its commands, each a [`Source`] chosen by the first character typed: `#` for
+//! headings, `/` for notes. What a command carries is the app's own type, given back when it's chosen, and a source
+//! can have keys of its own that act on the selected command, narrow to one kind of command, or hold commands
+//! nested under others that Tab goes into.
+//!
 //! Keys: type to narrow the list, Up and Down (or `ctrl-p` and `ctrl-n`) move, Return runs, Escape or `ctrl-g`
-//! dismisses. Clicking a command runs it.
+//! dismisses. Tab goes into the selected command's nested ones, and Shift-Tab, or Backspace with nothing typed,
+//! comes back out. Clicking a command runs it.
+
+use std::ops::Range;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,27 +25,55 @@ use typecase_query::fuzzy_match;
 /// How many commands show at once unless the app says otherwise.
 const ROWS: usize = 14;
 const WIDTH: Pixels = px(560.);
+const CONTEXT: &str = "CommandPalette";
 
-/// Something the palette can run.
+actions!(palette, [IntoNested, OutOfNested]);
+
+/// Whether the palette's bindings are in, since they're bound once for the app.
+struct Bound;
+
+impl Global for Bound {}
+
+/// Binds Tab and Shift-Tab to actions, as a window's root binds them to move focus and a key handler here would
+/// never see them.
+fn bind(cx: &mut App) {
+    if !cx.has_global::<Bound>() {
+        cx.set_global(Bound);
+        cx.bind_keys([
+            KeyBinding::new("tab", IntoNested, Some(CONTEXT)),
+            KeyBinding::new("shift-tab", OutOfNested, Some(CONTEXT)),
+        ]);
+    }
+}
+
+/// Something the palette can run. What it carries, `T`, is the app's: an action's name by default, or anything the
+/// app would rather have back, such as which Note to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Command {
+pub struct Command<T = String> {
     /// What it's called in the list: `save`.
     pub label: String,
     /// What the app runs, which the palette never interprets: `file.save`.
-    pub action: String,
+    pub action: T,
     /// What it belongs to, shown beside it and matched as well: `file`.
     pub group: Option<String>,
     /// Its keys, as written beside it: `SPC f s` or `cmd-s`.
     pub shortcut: Option<String>,
+    /// How far it's nested, from 0. The deeper commands straight after one are nested under it, as a Heading's
+    /// subheadings are, and Tab goes into them.
+    pub depth: usize,
+    /// What sort of thing it is, for [`Source::narrow`]: `task`.
+    pub kind: Option<String>,
 }
 
-impl Command {
-    pub fn new(label: impl Into<String>, action: impl Into<String>) -> Self {
+impl<T> Command<T> {
+    pub fn new(label: impl Into<String>, action: impl Into<T>) -> Self {
         Self {
             label: label.into(),
             action: action.into(),
             group: None,
             shortcut: None,
+            depth: 0,
+            kind: None,
         }
     }
 
@@ -51,6 +87,18 @@ impl Command {
         self
     }
 
+    pub fn depth(mut self, depth: usize) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    pub fn kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = Some(kind.into());
+        self
+    }
+}
+
+impl Command {
     /// Every action in a leader tree, in its order, with its keys after `SPC` as its shortcut and its groups'
     /// labels as its group.
     pub fn from_leader(root: &Binding) -> Vec<Command> {
@@ -61,20 +109,110 @@ impl Command {
     pub fn from_leader_for(leader: &str, root: &Binding) -> Vec<Command> {
         root.entries()
             .into_iter()
-            .map(|entry| Command {
-                shortcut: Some(entry.shortcut(leader)),
-                group: (!entry.groups.is_empty()).then(|| entry.groups.join(" › ")),
-                label: entry.label,
-                action: entry.name,
+            .map(|entry| {
+                let shortcut = entry.shortcut(leader);
+                let command = Command::new(entry.label, entry.name).shortcut(shortcut);
+                if entry.groups.is_empty() {
+                    command
+                } else {
+                    command.group(entry.groups.join(" › "))
+                }
             })
             .collect()
     }
 }
 
+/// A key that acts on the selected command, written as gpui writes keys: `ctrl-d`, `cmd-shift-o`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PaletteEvent {
-    /// A command was chosen: its action.
-    Run(String),
+struct Key {
+    modifiers: Modifiers,
+    key: String,
+    written: String,
+    label: String,
+    action: String,
+}
+
+impl Key {
+    fn new(written: &str, label: &str, action: &str) -> Self {
+        let mut modifiers = Modifiers::default();
+        let mut key = written;
+        loop {
+            let flag = match key.split_once('-') {
+                Some(("ctrl", _)) => &mut modifiers.control,
+                Some(("alt", _)) => &mut modifiers.alt,
+                Some(("shift", _)) => &mut modifiers.shift,
+                Some(("cmd", _)) => &mut modifiers.platform,
+                Some(("fn", _)) => &mut modifiers.function,
+                _ => break,
+            };
+            *flag = true;
+            key = &key[key.find('-').unwrap_or(0) + 1..];
+        }
+        Self {
+            modifiers,
+            key: key.to_string(),
+            written: written.to_string(),
+            label: label.to_string(),
+            action: action.to_string(),
+        }
+    }
+
+    fn is(&self, keystroke: &Keystroke) -> bool {
+        keystroke.key == self.key && keystroke.modifiers == self.modifiers
+    }
+}
+
+/// One of the palette's lists, chosen by the first character typed, which isn't searched for: with `#` for
+/// headings, `#intro` finds `Introduction`.
+#[derive(Clone, Debug)]
+pub struct Source<T = String> {
+    prefix: Option<char>,
+    title: String,
+    commands: Vec<Command<T>>,
+    keys: Vec<Key>,
+    narrows: Vec<(char, String)>,
+}
+
+impl<T> Source<T> {
+    /// The list shown once `prefix` is typed first, named `title` where it's typed.
+    pub fn new(prefix: char, title: impl Into<String>, commands: Vec<Command<T>>) -> Self {
+        Self::main(Some(prefix), title.into(), commands)
+    }
+
+    fn main(prefix: Option<char>, title: String, commands: Vec<Command<T>>) -> Self {
+        Self {
+            prefix,
+            title,
+            commands,
+            keys: Vec::new(),
+            narrows: Vec::new(),
+        }
+    }
+
+    /// Makes `keys` say [`PaletteEvent::Key`] with `action` and the selected command, while this list shows.
+    /// `label` is what the line under the list calls it: `ctrl-d done`. The palette's own keys come first.
+    pub fn key(mut self, keys: &str, label: &str, action: &str) -> Self {
+        self.keys.push(Key::new(keys, label, action));
+        self
+    }
+
+    /// Typing `sigil` first, after the prefix, keeps only the commands of `kind`: with `@` for events, `!@lunch`
+    /// finds only the events with `lunch`.
+    pub fn narrow(mut self, sigil: char, kind: impl Into<String>) -> Self {
+        self.narrows.push((sigil, kind.into()));
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaletteEvent<T = String> {
+    /// A command was chosen: what it carries.
+    Run(T),
+    /// One of a [`Source`]'s keys was pressed: its action, with the selected command's, if anything matches.
+    Key {
+        action: String,
+        command: Option<T>,
+    },
     Dismissed,
 }
 
@@ -82,16 +220,24 @@ pub enum PaletteEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Found {
     index: usize,
-    highlight: Vec<std::ops::Range<usize>>,
+    highlight: Vec<Range<usize>>,
 }
 
-/// The commands matching `query`, best first. With nothing typed, all of them in the order given. A command matches
-/// by its label, its group or its shortcut, whichever does best, and only its label is highlighted.
-fn find(query: &str, commands: &[Command]) -> Vec<Found> {
-    let mut scored: Vec<_> = commands
-        .iter()
-        .enumerate()
-        .filter_map(|(index, command)| {
+/// The commands among `shown` matching `query`, and of `kind` if one is given, best first. With nothing typed, all
+/// of them in the order given. A command matches by its label, its group or its shortcut, whichever does best, and
+/// only its label is highlighted.
+fn find<T>(
+    query: &str,
+    commands: &[Command<T>],
+    shown: Range<usize>,
+    kind: Option<&str>,
+) -> Vec<Found> {
+    let mut scored: Vec<_> = shown
+        .filter_map(|index| {
+            let command = &commands[index];
+            if kind.is_some_and(|kind| command.kind.as_deref() != Some(kind)) {
+                return None;
+            }
             let label = fuzzy_match(query, &command.label);
             let others = [&command.group, &command.shortcut]
                 .into_iter()
@@ -109,10 +255,33 @@ fn find(query: &str, commands: &[Command]) -> Vec<Found> {
     scored.into_iter().map(|(_, found)| found).collect()
 }
 
-/// A list of commands to run, narrowed by typing.
-pub struct CommandPalette {
+/// The commands nested under the one at `index`: the deeper ones straight after it.
+fn nested<T>(commands: &[Command<T>], index: usize) -> Range<usize> {
+    let depth = commands[index].depth;
+    let start = index + 1;
+    let length = commands[start..]
+        .iter()
+        .take_while(|command| command.depth > depth)
+        .count();
+    start..start + length
+}
+
+/// A command gone into with Tab, with what to put back on coming out.
+struct Scope {
     title: String,
-    commands: Vec<Command>,
+    commands: Range<usize>,
+    query: String,
+    selected: usize,
+}
+
+/// A list of commands to run, narrowed by typing.
+pub struct CommandPalette<T = String> {
+    /// The lists, the first being the one shown when no other's prefix is typed.
+    sources: Vec<Source<T>>,
+    /// Which of `sources` is showing.
+    active: usize,
+    /// The commands gone into with Tab, innermost last.
+    scopes: Vec<Scope>,
     query: String,
     /// The commands that match `query`, best first.
     found: Vec<Found>,
@@ -120,29 +289,34 @@ pub struct CommandPalette {
     /// The first of `found` showing, which moves to keep the selection in sight.
     top: usize,
     rows: usize,
+    /// Why the last key did nothing, from the app, shown where the eye already is.
+    notice: Option<String>,
     focus: FocusHandle,
 }
 
-impl EventEmitter<PaletteEvent> for CommandPalette {}
+impl<T: 'static> EventEmitter<PaletteEvent<T>> for CommandPalette<T> {}
 
-impl CommandPalette {
+impl<T: Clone + 'static> CommandPalette<T> {
     /// Focuses the palette, showing every command. `title` names it at the start of the line typed into: `run`.
     pub fn new(
         title: &str,
-        commands: Vec<Command>,
+        commands: Vec<Command<T>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        bind(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut palette = Self {
-            title: title.to_string(),
-            commands,
+            sources: vec![Source::main(None, title.to_string(), commands)],
+            active: 0,
+            scopes: Vec::new(),
             query: String::new(),
             found: Vec::new(),
             selected: 0,
             top: 0,
             rows: ROWS,
+            notice: None,
             focus,
         };
         palette.filter();
@@ -155,36 +329,121 @@ impl CommandPalette {
         self
     }
 
-    /// Replaces the commands, keeping what's typed and as close to the selection as it can.
-    pub fn set_commands(&mut self, commands: Vec<Command>, cx: &mut Context<Self>) {
+    /// Adds a list chosen by typing its prefix first, replacing any with the same prefix.
+    pub fn source(mut self, source: Source<T>) -> Self {
+        self.sources.retain(|other| other.prefix != source.prefix);
+        self.sources.push(source);
+        self
+    }
+
+    /// [`Source::key`] for the commands shown when no prefix is typed.
+    pub fn key(mut self, keys: &str, label: &str, action: &str) -> Self {
+        self.sources[0].keys.push(Key::new(keys, label, action));
+        self
+    }
+
+    /// [`Source::narrow`] for the commands shown when no prefix is typed.
+    pub fn narrow(mut self, sigil: char, kind: impl Into<String>) -> Self {
+        self.sources[0].narrows.push((sigil, kind.into()));
+        self
+    }
+
+    /// Replaces the commands of the list showing, keeping what's typed and as close to the selection as it can.
+    pub fn set_commands(&mut self, commands: Vec<Command<T>>, cx: &mut Context<Self>) {
         let selected = self.selected;
-        self.commands = commands;
+        let length = commands.len();
+        self.sources[self.active].commands = commands;
+        for scope in &mut self.scopes {
+            scope.commands = scope.commands.start.min(length)..scope.commands.end.min(length);
+        }
         self.filter();
         self.select(selected);
         cx.notify();
     }
 
-    /// What's typed.
+    /// Replaces the name of the list showing.
+    pub fn set_title(&mut self, title: impl Into<String>, cx: &mut Context<Self>) {
+        self.sources[self.active].title = title.into();
+        cx.notify();
+    }
+
+    /// Shows a few words under the list, such as why a key did nothing, until what's typed changes.
+    pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        self.notice = notice;
+        cx.notify();
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// What's typed, with any prefix.
     pub fn query(&self) -> &str {
         &self.query
     }
 
+    /// The prefix of the list showing, or `None` for the commands shown without one.
+    pub fn showing(&self) -> Option<char> {
+        self.sources[self.active].prefix
+    }
+
     /// The selected command, if anything matches.
-    pub fn selected(&self) -> Option<&Command> {
+    pub fn selected(&self) -> Option<&Command<T>> {
         let found = self.found.get(self.selected)?;
-        Some(&self.commands[found.index])
+        Some(&self.commands()[found.index])
     }
 
     /// The commands showing, best first.
-    pub fn shown(&self) -> Vec<&Command> {
+    pub fn shown(&self) -> Vec<&Command<T>> {
         self.found
             .iter()
-            .map(|found| &self.commands[found.index])
+            .map(|found| &self.commands()[found.index])
             .collect()
     }
 
+    fn commands(&self) -> &[Command<T>] {
+        &self.sources[self.active].commands
+    }
+
+    /// Shows the list the first character typed chooses. Gone into a command, what's typed only searches, so the
+    /// list stays.
+    fn choose_source(&mut self) {
+        if !self.scopes.is_empty() {
+            return;
+        }
+        let first = self.query.chars().next();
+        self.active = self
+            .sources
+            .iter()
+            .position(|source| source.prefix.is_some() && source.prefix == first)
+            .unwrap_or(0);
+    }
+
+    /// What's typed without the prefix or sigil that chose what shows, and the kind a sigil keeps.
+    fn search(&self) -> (&str, Option<&str>) {
+        let source = &self.sources[self.active];
+        let mut search = self.query.as_str();
+        if let Some(prefix) = source.prefix
+            && self.scopes.is_empty()
+        {
+            search = search.strip_prefix(prefix).unwrap_or(search);
+        }
+        for (sigil, kind) in &source.narrows {
+            if let Some(rest) = search.strip_prefix(*sigil) {
+                return (rest, Some(kind));
+            }
+        }
+        (search, None)
+    }
+
     fn filter(&mut self) {
-        self.found = find(&self.query, &self.commands);
+        self.choose_source();
+        let shown = self
+            .scopes
+            .last()
+            .map_or(0..self.commands().len(), |scope| scope.commands.clone());
+        let (search, kind) = self.search();
+        self.found = find(search, self.commands(), shown, kind);
         self.selected = 0;
         self.top = 0;
     }
@@ -204,8 +463,80 @@ impl CommandPalette {
 
     fn run(&self, row: usize, cx: &mut Context<Self>) {
         if let Some(found) = self.found.get(row) {
-            cx.emit(PaletteEvent::Run(self.commands[found.index].action.clone()));
+            cx.emit(PaletteEvent::Run(
+                self.commands()[found.index].action.clone(),
+            ));
         }
+    }
+
+    /// Goes into the selected command's nested ones, if it has any.
+    fn enter(&mut self) {
+        let Some(found) = self.found.get(self.selected) else {
+            return;
+        };
+        let commands = nested(self.commands(), found.index);
+        if commands.is_empty() {
+            return;
+        }
+        self.scopes.push(Scope {
+            title: self.commands()[found.index].label.clone(),
+            commands,
+            query: std::mem::take(&mut self.query),
+            selected: self.selected,
+        });
+        self.filter();
+    }
+
+    /// Comes back out of the command last gone into, with what was typed and selected there.
+    fn leave(&mut self) {
+        if let Some(scope) = self.scopes.pop() {
+            self.query = scope.query;
+            self.filter();
+            self.select(scope.selected);
+        }
+    }
+
+    /// The keys that do something in the list showing, for the line under it.
+    fn hint(&self) -> Option<String> {
+        let source = &self.sources[self.active];
+        let mut parts = Vec::new();
+        if source.commands.iter().any(|command| command.depth > 0) {
+            parts.extend(["tab into".to_string(), "shift-tab out".to_string()]);
+        }
+        parts.extend(
+            source
+                .keys
+                .iter()
+                .map(|key| format!("{} {}", key.written, key.label)),
+        );
+        parts.extend(
+            source
+                .narrows
+                .iter()
+                .map(|(sigil, kind)| format!("{sigil} {kind}")),
+        );
+        if self.active == 0 && self.scopes.is_empty() {
+            parts.extend(
+                self.sources
+                    .iter()
+                    .filter_map(|source| Some(format!("{} {}", source.prefix?, source.title))),
+            );
+        }
+        (!parts.is_empty()).then(|| parts.join("  "))
+    }
+
+    /// What the line typed into is named: the list's title, then the commands gone into.
+    fn title(&self) -> String {
+        let source = &self.sources[self.active];
+        std::iter::once(source.title.as_str())
+            .chain(self.scopes.iter().map(|scope| scope.title.as_str()))
+            .collect::<Vec<_>>()
+            .join(" › ")
+    }
+
+    fn query_changed(&mut self) {
+        self.notice = None;
+        self.filter();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -219,18 +550,27 @@ impl CommandPalette {
             "n" if control => self.step(1),
             "up" => self.step(-1),
             "p" if control => self.step(-1),
+            "backspace" if self.query.is_empty() => self.leave(),
             "backspace" => {
-                if self.query.pop().is_some() {
-                    self.filter();
-                }
+                self.query.pop();
+                self.query_changed();
             }
             _ => {
-                if let Some(text) = &keystroke.key_char
+                if let Some(key) = self.sources[self.active]
+                    .keys
+                    .iter()
+                    .find(|key| key.is(keystroke))
+                {
+                    cx.emit(PaletteEvent::Key {
+                        action: key.action.clone(),
+                        command: self.selected().map(|command| command.action.clone()),
+                    });
+                } else if let Some(text) = &keystroke.key_char
                     && !control
                     && !keystroke.modifiers.platform
                 {
                     self.query.push_str(text);
-                    self.filter();
+                    self.query_changed();
                 }
             }
         }
@@ -240,7 +580,7 @@ impl CommandPalette {
 
     fn row(&self, row: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let found = &self.found[row];
-        let command = &self.commands[found.index];
+        let command = &self.commands()[found.index];
         let matched = HighlightStyle {
             color: Some(cx.theme().primary),
             font_weight: Some(FontWeight::BOLD),
@@ -249,6 +589,12 @@ impl CommandPalette {
         let label = StyledText::new(command.label.clone())
             .with_highlights(found.highlight.iter().map(|range| (range.clone(), matched)));
         let muted = cx.theme().muted_foreground;
+        let has_nested = !nested(self.commands(), found.index).is_empty();
+        let shortcut = match (command.shortcut.clone(), has_nested) {
+            (Some(shortcut), true) => Some(format!("{shortcut} ›")),
+            (None, true) => Some("›".to_string()),
+            (shortcut, false) => shortcut,
+        };
         div()
             .id(("palette-row", row))
             .debug_selector(move || format!("palette-row-{row}"))
@@ -270,20 +616,40 @@ impl CommandPalette {
                         this.child(div().text_color(muted).child(group))
                     }),
             )
-            .when_some(command.shortcut.clone(), |this, shortcut| {
+            .when_some(shortcut, |this, shortcut| {
                 this.child(div().flex_none().text_color(muted).child(shortcut))
             })
     }
 }
 
-impl Render for CommandPalette {
+impl<T: Clone + 'static> Render for CommandPalette<T> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let end = (self.top + self.rows).min(self.found.len());
         let rows: Vec<_> = (self.top..end).map(|row| self.row(row, cx)).collect();
         let empty = rows.is_empty();
+        let muted = cx.theme().muted_foreground;
+        let footer = |text: String| {
+            div()
+                .px_3()
+                .py_1()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .text_xs()
+                .text_color(muted)
+                .child(text)
+        };
         div()
             .track_focus(&self.focus)
+            .key_context(CONTEXT)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(|palette, _: &IntoNested, _, cx| {
+                palette.enter();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|palette, _: &OutOfNested, _, cx| {
+                palette.leave();
+                cx.notify();
+            }))
             .w(WIDTH)
             .flex()
             .flex_col()
@@ -300,26 +666,26 @@ impl Render for CommandPalette {
                     .py_2()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(self.title.clone()),
-                    )
+                    .child(div().text_color(muted).child(self.title()))
                     .child(self.query.clone()),
             )
             .child(div().py_1().flex().flex_col().children(rows))
             .when(empty, |this| {
+                this.child(div().px_3().pb_2().text_color(muted).child("nothing found"))
+            })
+            .when_some(self.notice.clone(), |this, notice| {
                 this.child(
                     div()
                         .px_3()
-                        .pb_2()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("nothing found"),
+                        .py_1()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .child(notice),
                 )
             })
+            .when_some(self.hint(), |this, hint| this.child(footer(hint)))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -331,7 +697,7 @@ mod tests {
     };
     use typecase_leader::Binding;
 
-    use super::{Command, CommandPalette, PaletteEvent, find};
+    use super::{Command, CommandPalette, PaletteEvent, Source, find};
 
     fn tree() -> Binding {
         Binding::group(
@@ -358,23 +724,22 @@ mod tests {
         commands
     }
 
-    type Said = Rc<RefCell<Vec<PaletteEvent>>>;
+    type Said<T = String> = Rc<RefCell<Vec<PaletteEvent<T>>>>;
 
-    /// A focused palette of [`commands`] showing `rows` at once, and everything it says.
-    fn palette(
+    /// A focused palette made by `make`, and everything it says.
+    fn open<T: Clone + 'static>(
         cx: &mut TestAppContext,
-        commands: Vec<Command>,
-        rows: usize,
-    ) -> (Entity<CommandPalette>, Said, &mut VisualTestContext) {
+        make: impl FnOnce(&mut gpui_kit::Window, &mut Context<CommandPalette<T>>) -> CommandPalette<T>
+        + 'static,
+    ) -> (Entity<CommandPalette<T>>, Said<T>, &mut VisualTestContext) {
         cx.update(gpui_kit::init);
         let said = Rc::new(RefCell::new(vec![]));
         let heard = said.clone();
         let made = Rc::new(RefCell::new(None));
         let kept = made.clone();
         let (_, cx) = cx.add_window_view(|window, cx: &mut Context<Root>| {
-            let palette =
-                cx.new(|cx| CommandPalette::new("run", commands, window, cx).with_rows(rows));
-            cx.subscribe(&palette, move |_, _, event: &PaletteEvent, _| {
+            let palette = cx.new(|cx| make(window, cx));
+            cx.subscribe(&palette, move |_, _, event: &PaletteEvent<T>, _| {
                 heard.borrow_mut().push(event.clone());
             })
             .detach();
@@ -383,6 +748,17 @@ mod tests {
         });
         let palette = made.borrow_mut().take().unwrap();
         (palette, said, cx)
+    }
+
+    /// A focused palette of `commands` showing `rows` at once, and everything it says.
+    fn palette(
+        cx: &mut TestAppContext,
+        commands: Vec<Command>,
+        rows: usize,
+    ) -> (Entity<CommandPalette>, Said, &mut VisualTestContext) {
+        open(cx, move |window, cx| {
+            CommandPalette::new("run", commands, window, cx).with_rows(rows)
+        })
     }
 
     fn shown(palette: &Entity<CommandPalette>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -420,7 +796,7 @@ mod tests {
     #[test]
     fn letters_of_a_label_find_it_and_are_highlighted() {
         let commands = commands();
-        let found = find("plt", &commands);
+        let found = find("plt", &commands, 0..commands.len(), None);
         assert_eq!(found.len(), 1);
         assert_eq!(commands[found[0].index].action, "app.palette");
         // `p`, then `l`, then the `t` of `palette`: "show palette".
@@ -430,14 +806,14 @@ mod tests {
     #[test]
     fn a_group_or_shortcut_finds_a_command_without_highlighting_it() {
         let commands = commands();
-        let found = find("file", &commands);
+        let found = find("file", &commands, 0..commands.len(), None);
         let actions: Vec<_> = found
             .iter()
             .map(|found| commands[found.index].action.as_str())
             .collect();
         assert_eq!(actions, ["file.save", "file.open"]);
         assert!(found[0].highlight.is_empty());
-        let found = find("fs", &commands);
+        let found = find("fs", &commands, 0..commands.len(), None);
         assert_eq!(commands[found[0].index].action, "file.save");
     }
 
@@ -527,5 +903,217 @@ mod tests {
             "q"
         );
         assert_eq!(shown(&palette, cx), ["app.quit", "app.quit-all"]);
+    }
+
+    /// What an app might carry instead of an action's name.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Target {
+        Action(&'static str),
+        Heading(usize),
+        Task(usize),
+        Event(usize),
+    }
+
+    fn headings() -> Vec<Command<Target>> {
+        vec![
+            Command::new("Introduction", Target::Heading(0)),
+            Command::new("Background", Target::Heading(1)).depth(1),
+            Command::new("Earlier work", Target::Heading(2)).depth(2),
+            Command::new("Method", Target::Heading(3)).depth(1),
+            Command::new("Results", Target::Heading(4)),
+        ]
+    }
+
+    fn agenda() -> Vec<Command<Target>> {
+        vec![
+            Command::new("pay rent", Target::Task(0)).kind("task"),
+            Command::new("lunch with Ana", Target::Event(0)).kind("event"),
+            Command::new("plan lunch", Target::Task(1)).kind("task"),
+        ]
+    }
+
+    /// Commands, with headings under `#` and an agenda under `!`.
+    fn launcher(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<CommandPalette<Target>>,
+        Said<Target>,
+        &mut VisualTestContext,
+    ) {
+        open(cx, |window, cx| {
+            let commands = vec![
+                Command::new("save", Target::Action("file.save")),
+                Command::new("quit", Target::Action("app.quit")),
+            ];
+            CommandPalette::new("run", commands, window, cx)
+                .source(Source::new('#', "headings", headings()).key("ctrl-l", "link here", "link"))
+                .source(
+                    Source::new('!', "agenda", agenda())
+                        .narrow('!', "task")
+                        .narrow('@', "event")
+                        .key("ctrl-d", "done", "task.done"),
+                )
+        })
+    }
+
+    fn labels<T: Clone + 'static>(
+        palette: &Entity<CommandPalette<T>>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<String> {
+        palette.read_with(cx, |palette, _| {
+            palette
+                .shown()
+                .iter()
+                .map(|command| command.label.clone())
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_prefix_chooses_a_source_and_is_not_searched_for(cx: &mut TestAppContext) {
+        let (palette, said, cx) = launcher(cx);
+        assert_eq!(labels(&palette, cx), ["save", "quit"]);
+        cx.simulate_input("#");
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.showing()),
+            Some('#')
+        );
+        assert_eq!(labels(&palette, cx).len(), 5);
+        cx.simulate_input("res");
+        assert_eq!(labels(&palette, cx), ["Results"]);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(*said.borrow(), [PaletteEvent::Run(Target::Heading(4))]);
+        cx.simulate_keystrokes("backspace backspace backspace backspace");
+        assert_eq!(palette.read_with(cx, |palette, _| palette.showing()), None);
+        assert_eq!(labels(&palette, cx), ["save", "quit"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_sources_keys_act_on_the_selected_command_only_there(cx: &mut TestAppContext) {
+        let (palette, said, cx) = launcher(cx);
+        cx.simulate_keystrokes("ctrl-d");
+        assert!(said.borrow().is_empty(), "ctrl-d is the agenda's");
+        cx.simulate_input("!");
+        cx.simulate_keystrokes("down ctrl-d");
+        assert_eq!(
+            *said.borrow(),
+            [PaletteEvent::Key {
+                action: "task.done".into(),
+                command: Some(Target::Event(0)),
+            }]
+        );
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.query().to_string()),
+            "!"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_sigil_narrows_to_one_kind(cx: &mut TestAppContext) {
+        let (palette, _, cx) = launcher(cx);
+        cx.simulate_input("!lunch");
+        assert_eq!(
+            labels(&palette, cx).len(),
+            2,
+            "after the prefix, both kinds"
+        );
+        cx.simulate_keystrokes("backspace backspace backspace backspace backspace");
+        cx.simulate_input("@lunch");
+        assert_eq!(labels(&palette, cx), ["lunch with Ana"]);
+        cx.simulate_keystrokes("backspace backspace backspace backspace backspace backspace");
+        cx.simulate_input("!lunch");
+        assert_eq!(labels(&palette, cx), ["plan lunch"]);
+    }
+
+    #[gpui_kit::test]
+    fn tab_goes_into_nested_commands_and_back_out(cx: &mut TestAppContext) {
+        let (palette, said, cx) = launcher(cx);
+        cx.simulate_input("#intro");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            labels(&palette, cx),
+            ["Background", "Earlier work", "Method"]
+        );
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.title()),
+            "headings › Introduction"
+        );
+        cx.simulate_input("meth");
+        assert_eq!(labels(&palette, cx), ["Method"]);
+        cx.simulate_keystrokes("backspace backspace backspace backspace");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(labels(&palette, cx), ["Earlier work"], "and deeper");
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(labels(&palette, cx).len(), 3);
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.query().to_string()),
+            "#intro"
+        );
+        assert_eq!(labels(&palette, cx), ["Introduction"]);
+        cx.simulate_keystrokes("tab tab");
+        assert_eq!(
+            labels(&palette, cx),
+            ["Earlier work"],
+            "a command with nothing nested stays as it is"
+        );
+        cx.simulate_keystrokes("tab enter");
+        assert_eq!(*said.borrow(), [PaletteEvent::Run(Target::Heading(2))]);
+    }
+
+    #[gpui_kit::test]
+    fn the_line_under_the_list_says_what_keys_do(cx: &mut TestAppContext) {
+        let (palette, _, cx) = launcher(cx);
+        let hint = |palette: &Entity<CommandPalette<Target>>, cx: &mut VisualTestContext| {
+            palette.read_with(cx, |palette, _| palette.hint())
+        };
+        assert_eq!(hint(&palette, cx).as_deref(), Some("# headings  ! agenda"));
+        cx.simulate_input("#");
+        assert_eq!(
+            hint(&palette, cx).as_deref(),
+            Some("tab into  shift-tab out  ctrl-l link here")
+        );
+        cx.simulate_keystrokes("backspace");
+        cx.simulate_input("!");
+        assert_eq!(
+            hint(&palette, cx).as_deref(),
+            Some("ctrl-d done  ! task  @ event")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_notice_lasts_until_what_is_typed_changes(cx: &mut TestAppContext) {
+        let (palette, _, cx) = launcher(cx);
+        palette.update(cx, |palette, cx| {
+            palette.set_notice(Some("already done".into()), cx)
+        });
+        cx.simulate_keystrokes("down");
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.notice().map(str::to_string)),
+            Some("already done".into())
+        );
+        cx.simulate_input("q");
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.notice().map(str::to_string)),
+            None
+        );
+    }
+
+    #[gpui_kit::test]
+    fn new_commands_replace_the_list_showing(cx: &mut TestAppContext) {
+        let (palette, _, cx) = launcher(cx);
+        cx.simulate_input("!");
+        palette.update(cx, |palette, cx| {
+            let mut agenda = agenda();
+            agenda.remove(0);
+            palette.set_commands(agenda, cx);
+        });
+        assert_eq!(labels(&palette, cx), ["lunch with Ana", "plan lunch"]);
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(
+            labels(&palette, cx),
+            ["save", "quit"],
+            "the others are as they were"
+        );
     }
 }
