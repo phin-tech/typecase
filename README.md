@@ -206,6 +206,23 @@ cx.subscribe_in(&palette, window, |this, palette, event, window, cx| match event
 The matching has no UI dependency: `typecase_query::fuzzy_match(query, text)` gives a score and the chars that
 matched, and `Fuzzy::ranges(text)` gives them as byte ranges to highlight.
 
+## Overlay
+
+The palette, the help sheet, the date and repeat prompts and the quick-add line are each the card alone. `overlay`
+puts one over the window, near the top, on gpui-kit's `Dialog`: it sits above everything else, and a click outside the
+card says `on_dismiss` and doesn't reach what's under it. The card keeps its own keys, so Return runs the palette's
+command and Escape says the card's `Dismissed`, which should do what `on_dismiss` does.
+
+```rust
+use typecase::overlay;
+
+.when_some(self.palette.clone(), |this, palette| {
+    this.child(overlay(palette).on_dismiss(cx.listener(|this, _, window, cx| this.close_palette(window, cx))))
+})
+```
+
+`.top(px(120.))` moves it down, and `.center()` puts it in the middle of the window, as a dialog.
+
 ## Keyboard help
 
 A sheet of every shortcut, in sections, from Microfiche's help, made general. Typing keeps only the lines with every

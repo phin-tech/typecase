@@ -9,6 +9,8 @@
 //! - [`help`]: a sheet of every shortcut, in sections from the leader tree and the app, narrowed by typing.
 //! - [`leader`]: a Spacemacs-style leader menu and its which-key panel. The menu itself is `typecase-leader`,
 //!   which has no UI dependency.
+//! - [`overlay`]: a place over the window for a part that holds the keyboard, such as the palette, near the top
+//!   or in the middle, dismissed by a click outside it. It's gpui-kit's Dialog, with the part keeping its own keys.
 //! - [`palette`]: a command palette, finding the app's commands by a few letters of their names, with more lists the
 //!   app chooses by a prefix, keys of their own, nesting, and lists the app searches itself. The matching is
 //!   `typecase-query`'s `fuzzy`, which has no UI dependency.
@@ -32,6 +34,7 @@ pub mod date_prompt;
 pub mod filter_bar;
 pub mod help;
 pub mod leader;
+pub mod overlay;
 pub mod palette;
 pub mod quick_add;
 pub mod relative_time;
@@ -43,6 +46,7 @@ pub mod toast;
 
 pub use date_prompt::{DateEvent, DatePrompt};
 pub use filter_bar::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind, Op, Search};
+pub use overlay::{Overlay, overlay};
 pub use quick_add::{Capture, QuickAdd, QuickAddEvent};
 pub use relative_time::RelativeTime;
 pub use repeat_prompt::{RepeatEvent, RepeatPrompt};
