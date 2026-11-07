@@ -1,17 +1,26 @@
 //! A coding agent of your own, such as Claude Code or Pi, run by an app to talk about what the app shows. The app runs
 //! the program the person already has, signed in as they are, so a conversation is paid for as their own use of it
-//! is. It talks to each over the agent's own headless protocol, a line of JSON each way, which comes in two kinds:
-//! Claude Code's stream-json, and the RPC that Pi, oh-my-pi and Pi in Go share.
+//! is. It talks to each over a headless protocol, a line of JSON each way, which comes in three kinds: Claude Code's
+//! stream-json, the RPC that Pi and Pi in Go share, and the Agent Client Protocol ([`acp`]), which oh-my-pi speaks and
+//! so does any [`AcpAgent`] the person names. [`Talk`] talks to any of them.
 //!
-//! The agent is given only the app's own tools. Claude Code gets the app's MCP server and none of its own tools. The
-//! Pi family can't be given an MCP server without changing their own settings, so they get their shell, are told to
-//! run only the app's command, and work in an empty folder, which steers them but doesn't confine them.
+//! The agent is given only the app's own tools. Claude Code and oh-my-pi get the app's MCP server and none of their own
+//! tools. So do Pi and Pi in Go with MCP built in, given the server in a project file in the folder they work in
+//! ([`AgentKind::project_mcp`]), trusted for the run. Another ACP agent gets the server, and is refused permission for
+//! anything else it asks to do, though what it does without asking is its own. A Pi or Pi in Go too old for MCP gets
+//! its shell, is told to run only the app's command, and works in an empty folder, which steers it but doesn't confine
+//! it.
 //!
 //! [`transcript`] keeps each conversation in a file, and [`path`] finds the agents and gives them the app's command.
 //! `typecase::agent` is the panel that shows a conversation.
 
+pub mod acp;
 pub mod path;
+pub mod registry;
+pub mod settings;
 pub mod transcript;
+
+pub use settings::{Choice, Chosen, Setting, SettingKind};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,6 +34,22 @@ pub enum AgentKind {
     Pi,
     Omp,
     Pig,
+    /// An agent that speaks ACP, run as an [`AcpAgent`] says.
+    Acp,
+}
+
+/// An agent that speaks the Agent Client Protocol, by the command the person or the app gives: `gemini --acp`,
+/// `opencode acp`, or one [`registry::prepare`] made ready from the ACP registry.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AcpAgent {
+    /// What it's called in the panel: `Gemini`.
+    pub label: String,
+    /// The program, found on the agent's `PATH` if it isn't a path, and its arguments.
+    pub command: String,
+    pub args: Vec<String>,
+    /// What it's run with in its environment besides the panel's own.
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
 }
 
 /// The app's MCP server, which is all Claude Code may use.
@@ -52,7 +77,8 @@ pub struct Briefing {
 /// when it starts again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
-    /// A UUID, which Claude Code requires and the others accept.
+    /// A UUID, which Claude Code requires and Pi and Pi in Go accept. An ACP agent names its own, said as
+    /// [`Heard::Session`]; until it has, this one's unused.
     pub id: String,
     /// Whether the agent has been started with it before, so it's resumed rather than begun.
     pub begun: bool,
@@ -96,11 +122,12 @@ fn uuid() -> String {
 
 impl AgentKind {
     /// Every kind, in the order a settings window lists them.
-    pub const ALL: [AgentKind; 4] = [
+    pub const ALL: [AgentKind; 5] = [
         AgentKind::Claude,
         AgentKind::Pi,
         AgentKind::Omp,
         AgentKind::Pig,
+        AgentKind::Acp,
     ];
 
     pub fn label(self) -> &'static str {
@@ -109,27 +136,62 @@ impl AgentKind {
             AgentKind::Pi => "Pi",
             AgentKind::Omp => "oh-my-pi",
             AgentKind::Pig => "PiG",
+            AgentKind::Acp => "ACP agent",
         }
     }
 
-    /// The command that runs it, found on the `PATH`.
+    /// The command that runs it, found on the `PATH`. An ACP agent's is its [`AcpAgent`]'s, so it has none here.
     pub fn program(self) -> &'static str {
         match self {
             AgentKind::Claude => "claude",
             AgentKind::Pi => "pi",
             AgentKind::Omp => "omp",
             AgentKind::Pig => "pig",
+            AgentKind::Acp => "",
         }
     }
 
-    /// Whether it can go on with a session after it's been ended. oh-my-pi can't, so it's told what was said instead.
+    /// Whether it can go on with a session after it's been ended, rather than be told what was said. Each can: an ACP
+    /// agent that turns out not to is begun again.
     pub fn resumes(self) -> bool {
-        self != AgentKind::Omp
+        true
+    }
+
+    /// Whether it speaks the Agent Client Protocol, and so is talked to through [`acp::Acp`].
+    pub fn speaks_acp(self) -> bool {
+        matches!(self, AgentKind::Omp | AgentKind::Acp)
+    }
+
+    /// Whether the app names its sessions, as [`Session::new`] does; an ACP agent names its own.
+    pub fn takes_session_id(self) -> bool {
+        !self.speaks_acp()
     }
 
     /// The arguments that start it headless, speaking JSON on stdin and stdout, kept to the app's tools, in `session`.
-    pub fn arguments(self, briefing: &Briefing, session: &Session) -> Vec<String> {
-        let mut arguments = self.headless(briefing);
+    /// `mcp` says a Pi or Pi in Go has MCP built in (`path::has_builtin_mcp`), and is given the app's server by
+    /// [`AgentKind::project_mcp`]'s file; without it, it has its shell. An ACP agent is given its session once it's
+    /// started, and another ACP agent's arguments are its [`AcpAgent`]'s, so it has none here.
+    pub fn arguments(
+        self,
+        briefing: &Briefing,
+        session: &Session,
+        mcp: bool,
+        chosen: &Chosen,
+    ) -> Vec<String> {
+        let mut arguments = self.headless(briefing, mcp);
+        // An ACP agent's are chosen over ACP, once it's started.
+        let (model, effort) = match self {
+            AgentKind::Claude => ("--model", "--effort"),
+            AgentKind::Pi | AgentKind::Pig => ("--model", "--thinking"),
+            AgentKind::Omp | AgentKind::Acp => ("", ""),
+        };
+        if !model.is_empty() {
+            for (flag, value) in [(model, &chosen.model), (effort, &chosen.effort)] {
+                if let Some(value) = value {
+                    arguments.extend([flag.to_string(), value.clone()]);
+                }
+            }
+        }
         match self {
             AgentKind::Claude if session.begun => {
                 arguments.extend(["--resume".to_string(), session.id.clone()]);
@@ -139,13 +201,12 @@ impl AgentKind {
             AgentKind::Pi | AgentKind::Pig => {
                 arguments.extend(["--session-id".to_string(), session.id.clone()]);
             }
-            // oh-my-pi resumes only by an id of its own choosing, so each start is a new conversation.
-            AgentKind::Omp => arguments.push("--no-session".to_string()),
+            AgentKind::Omp | AgentKind::Acp => {}
         }
         arguments
     }
 
-    fn headless(self, briefing: &Briefing) -> Vec<String> {
+    fn headless(self, briefing: &Briefing, mcp: bool) -> Vec<String> {
         match self {
             AgentKind::Claude => {
                 let server = &briefing.server;
@@ -171,11 +232,23 @@ impl AgentKind {
                     briefing.prompt.clone(),
                 ]
             }
-            // oh-my-pi reads `--flag=value`; the others read either, so each takes the form it documents.
+            // oh-my-pi reads `--flag=value`; the others read either, so each takes the form it documents. Its tools are
+            // none of its own: the app's MCP server's still reach it, as it's given them over ACP.
             AgentKind::Omp => vec![
-                "--mode=rpc".to_string(),
-                "--tools=bash".to_string(),
+                "acp".to_string(),
+                "--tools=".to_string(),
                 format!("--append-system-prompt={}", briefing.prompt),
+            ],
+            AgentKind::Acp => vec![],
+            // Trusting the folder's own files for the run, so the app's server in it is read, and only its tools.
+            AgentKind::Pi | AgentKind::Pig if mcp => vec![
+                "--mode".to_string(),
+                "rpc".to_string(),
+                "--approve".to_string(),
+                "--tools".to_string(),
+                format!("mcp__{}__*", tool_name(&briefing.server.name)),
+                "--append-system-prompt".to_string(),
+                briefing.prompt.clone(),
             ],
             AgentKind::Pi | AgentKind::Pig => [
                 "--mode",
@@ -188,6 +261,25 @@ impl AgentKind {
             .map(str::to_string)
             .to_vec(),
         }
+    }
+
+    /// For Pi and Pi in Go, the project file that gives them the app's server, relative to the folder they work in, and
+    /// what's in it: `.pi/mcp.json` or `.pig/mcp.json`, the server declared to the model as its own tools are
+    /// (`"exposure": "direct"`), given `agent`, the agent's name, if it asks.
+    pub fn project_mcp(self, briefing: &Briefing, agent: &str) -> Option<(&'static str, String)> {
+        let file = match self {
+            AgentKind::Pi => ".pi/mcp.json",
+            AgentKind::Pig => ".pig/mcp.json",
+            _ => return None,
+        };
+        let server = &briefing.server;
+        let mut entry =
+            json!({ "command": server.command, "args": server.args, "exposure": "direct" });
+        if let Some(variable) = &server.agent_variable {
+            entry["env"] = json!({ variable: agent });
+        }
+        let config = json!({ "mcpServers": { server.name.clone(): entry } });
+        Some((file, format!("{config:#}\n")))
     }
 
     /// Claude Code's MCP configuration: only `server`, given the agent's name if it asks for it. Written out, not
@@ -214,39 +306,114 @@ impl AgentKind {
         )
     }
 
-    /// The line that sends the agent `message` from the person.
+    /// The line that sends the agent `message` from the person, for the protocols that need nothing set up first. An
+    /// ACP agent needs its session, so it's sent through [`Talk`], and this is its `session/prompt` with none.
     pub fn say(self, message: &str) -> String {
         match self {
             AgentKind::Claude => json!({
                 "type": "user",
                 "message": { "role": "user", "content": [{ "type": "text", "text": message }] },
             }),
-            AgentKind::Pi | AgentKind::Omp | AgentKind::Pig => {
-                json!({ "type": "prompt", "message": message })
-            }
+            AgentKind::Pi | AgentKind::Pig => json!({ "type": "prompt", "message": message }),
+            AgentKind::Omp | AgentKind::Acp => json!({
+                "jsonrpc": "2.0",
+                "method": "session/prompt",
+                "params": { "prompt": [{ "type": "text", "text": message }] },
+            }),
         }
         .to_string()
     }
 
     /// The line that stops what the agent is doing, if its protocol has one. Claude Code's has none; it's stopped by
-    /// ending it.
+    /// ending it. An ACP agent's names its session, so it's [`Talk::stop`].
     pub fn stop(self) -> Option<String> {
         match self {
-            AgentKind::Claude => None,
-            AgentKind::Pi | AgentKind::Omp | AgentKind::Pig => {
-                Some(json!({ "type": "abort" }).to_string())
-            }
+            AgentKind::Claude | AgentKind::Omp | AgentKind::Acp => None,
+            AgentKind::Pi | AgentKind::Pig => Some(json!({ "type": "abort" }).to_string()),
         }
     }
 
-    /// What `line`, from the agent's stdout, says. A line it doesn't know says nothing.
+    /// What `line`, from the agent's stdout, says. A line it doesn't know says nothing. For an ACP agent, it's only
+    /// what its updates say: [`Talk::hear`] reads the rest.
     pub fn hear(self, line: &str) -> Vec<Heard> {
         let Ok(line) = serde_json::from_str::<Value>(line) else {
             return vec![];
         };
         match self {
             AgentKind::Claude => hear_claude(&line),
-            AgentKind::Pi | AgentKind::Omp | AgentKind::Pig => hear_pi(&line),
+            AgentKind::Pi | AgentKind::Pig => hear_pi(&line),
+            AgentKind::Omp | AgentKind::Acp if line["method"] == "session/update" => {
+                acp::update(&line["params"]["update"])
+            }
+            AgentKind::Omp | AgentKind::Acp => vec![],
+        }
+    }
+}
+
+/// Talking to an agent, whatever its protocol: the line protocols need nothing kept, and ACP needs its [`acp::Acp`].
+#[derive(Debug)]
+pub enum Talk {
+    Lines(AgentKind),
+    Acp(Box<acp::Acp>),
+}
+
+impl Talk {
+    /// How to talk to `kind`, working in `cwd`, an absolute path, in `session`, and the lines to send it first. `agent`
+    /// is its name, which the app's MCP server is given if it asks.
+    pub fn new(
+        kind: AgentKind,
+        briefing: &Briefing,
+        agent: &str,
+        session: &Session,
+        cwd: &str,
+        chosen: &Chosen,
+    ) -> (Talk, Vec<String>) {
+        if !kind.speaks_acp() {
+            return (Talk::Lines(kind), vec![]);
+        }
+        let resume = session.begun.then(|| session.id.clone());
+        // oh-my-pi is given the briefing on its command line.
+        let mut acp = acp::Acp::new(
+            cwd,
+            briefing,
+            agent,
+            resume,
+            kind == AgentKind::Omp,
+            chosen.clone(),
+        );
+        let open = acp.open();
+        (Talk::Acp(Box::new(acp)), vec![open])
+    }
+
+    /// The lines that send the agent `message`: none yet from an ACP agent that isn't ready, which sends it once it is.
+    pub fn say(&mut self, message: &str) -> Vec<String> {
+        match self {
+            Talk::Lines(kind) => vec![kind.say(message)],
+            Talk::Acp(acp) => acp.say(message),
+        }
+    }
+
+    /// The line that stops the agent answering, if there's one.
+    pub fn stop(&mut self) -> Option<String> {
+        match self {
+            Talk::Lines(kind) => kind.stop(),
+            Talk::Acp(acp) => acp.stop(),
+        }
+    }
+
+    /// The line that chooses `value` for the agent's setting `id`, for an ACP agent, which chooses as it runs. Claude
+    /// Code and the Pi family take theirs on their command lines, so they're started again instead, and have none.
+    pub fn choose(&mut self, id: &str, value: &str) -> Option<String> {
+        match self {
+            Talk::Lines(_) => None,
+            Talk::Acp(acp) => acp.choose(id, value),
+        }
+    }
+
+    pub fn hear(&mut self, line: &str) -> Vec<Heard> {
+        match self {
+            Talk::Lines(kind) => kind.hear(line),
+            Talk::Acp(acp) => acp.hear(line),
         }
     }
 }
@@ -262,8 +429,13 @@ pub enum Heard {
     Done,
     /// It couldn't answer.
     Failed(String),
-    /// A line to send straight back: the answer to a question it can't wait on the person for.
+    /// A line to send straight back: the answer to a question it can't wait on the person for, or the next step of
+    /// setting up an ACP agent's session.
     Answer(String),
+    /// An ACP agent named the conversation's session, to go on with when it's next started.
+    Session(String),
+    /// What an ACP agent lets be chosen, as it says when its session begins and whenever it changes.
+    Settings(Vec<Setting>),
 }
 
 fn text(value: &Value) -> Option<&str> {
@@ -315,6 +487,14 @@ fn hear_pi(line: &Value) -> Vec<Heard> {
             }
         }
         Some("tool_execution_start") => vec![tool(&line["toolName"], &line["args"])],
+        // A reply that failed, as one the provider refused, says why when it ends, and the run settles after.
+        Some("message_end")
+            if line["message"]["role"] == "assistant"
+                && line["message"]["stopReason"] == "error" =>
+        {
+            let why = text(&line["message"]["errorMessage"]).unwrap_or("The agent's model failed.");
+            vec![Heard::Failed(why.to_string())]
+        }
         // Settled, not ended: a run can end and still go on to retry or a queued message. Pi says `agent_settled` and
         // oh-my-pi `session_settled`; any other `…_settled` is taken the same way, so a fork that names it its own way
         // doesn't leave the panel waiting on an answer that's finished.
@@ -338,6 +518,20 @@ fn hear_pi(line: &Value) -> Vec<Heard> {
         }
         _ => vec![],
     }
+}
+
+/// A server's name as Pi and Pi in Go put it in its tools' names: anything but a letter, digit or `_` is `_`.
+fn tool_name(server: &str) -> String {
+    server
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// A tool's use, said briefly: a shell command as it was typed, an MCP tool by its own name, without its server's,
@@ -370,7 +564,7 @@ pub fn about(message: &str, looking_at: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentKind, Briefing, Heard, Server, Session, about};
+    use super::{AgentKind, Briefing, Chosen, Heard, Server, Session, about};
 
     fn heard(kind: AgentKind, lines: &str) -> Vec<Heard> {
         lines.lines().flat_map(|line| kind.hear(line)).collect()
@@ -444,23 +638,40 @@ mod tests {
             Heard::Text("adds tests.".into()),
             Heard::Done,
         ];
-        for kind in [AgentKind::Pi, AgentKind::Omp, AgentKind::Pig] {
+        for kind in [AgentKind::Pi, AgentKind::Pig] {
             assert_eq!(heard(kind, PI), expected, "{kind:?}");
         }
     }
 
     #[test]
-    fn oh_my_pi_is_heard_finishing_when_its_session_settles() {
-        let omp = PI.replace(
-            r#"{"type":"agent_settled"}"#,
-            r#"{"type":"session_settled"}"#,
+    fn an_acp_agent_is_set_up_through_talk_and_oh_my_pi_is_one() {
+        use super::Talk;
+        let briefing = briefing("Be brief.");
+        let (mut talk, open) = Talk::new(
+            AgentKind::Omp,
+            &briefing,
+            "oh-my-pi",
+            &Session::new(),
+            "/tmp/w",
+            &Chosen::default(),
         );
-        assert_eq!(heard(AgentKind::Omp, &omp).last(), Some(&Heard::Done));
+        assert!(open[0].contains(r#""method":"initialize""#));
+        assert!(talk.say("Hi").is_empty(), "held until the session's ready");
+        let (mut talk, open) = Talk::new(
+            AgentKind::Pi,
+            &briefing,
+            "Pi",
+            &Session::new(),
+            "/tmp/w",
+            &Chosen::default(),
+        );
+        assert!(open.is_empty());
+        assert_eq!(talk.say("Hi"), [AgentKind::Pi.say("Hi")]);
     }
 
     #[test]
     fn pi_and_its_kin_are_heard_finishing_whatever_their_settling_is_called() {
-        for kind in [AgentKind::Pi, AgentKind::Omp, AgentKind::Pig] {
+        for kind in [AgentKind::Pi, AgentKind::Pig] {
             assert_eq!(
                 heard(kind, r#"{"type":"run_settled"}"#),
                 vec![Heard::Done],
@@ -481,6 +692,24 @@ mod tests {
             heard(AgentKind::Pi, pi),
             vec![Heard::Failed("No model".into())]
         );
+    }
+
+    #[test]
+    fn a_reply_the_provider_refused_says_why() {
+        // As PiG said it, cut down.
+        let lines = r#"{"type":"message_end","message":{"role":"user","content":[]}}
+{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"OpenAI API error (400): model_not_found"}}
+{"type":"agent_settled","aborted":false}"#;
+        for kind in [AgentKind::Pi, AgentKind::Pig] {
+            assert_eq!(
+                heard(kind, lines),
+                [
+                    Heard::Failed("OpenAI API error (400): model_not_found".into()),
+                    Heard::Done
+                ],
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]
@@ -512,7 +741,7 @@ mod tests {
                 "message": { "role": "user", "content": [{ "type": "text", "text": "Hi" }] },
             })
         );
-        for kind in [AgentKind::Pi, AgentKind::Omp, AgentKind::Pig] {
+        for kind in [AgentKind::Pi, AgentKind::Pig] {
             assert_eq!(
                 sent(kind),
                 serde_json::json!({ "type": "prompt", "message": "Hi" })
@@ -526,24 +755,59 @@ mod tests {
             id: "S".into(),
             begun: false,
         };
-        let started: Vec<String> = AgentKind::ALL
-            .map(|kind| {
+        let started: Vec<String> = AgentKind::ALL[..4]
+            .iter()
+            .map(|&kind| {
                 format!(
                     "{} {}",
                     kind.program(),
-                    kind.arguments(&briefing("Be brief."), &session).join(" ")
+                    kind.arguments(&briefing("Be brief."), &session, false, &Chosen::default())
+                        .join(" ")
                 )
             })
-            .to_vec();
+            .collect();
         assert_eq!(
             started,
             [
                 r#"claude -p --verbose --input-format stream-json --output-format stream-json --include-partial-messages --strict-mcp-config --mcp-config {"mcpServers":{"redpen":{"command":"/Applications/Red Pen.app/Contents/MacOS/redpen","args":["mcp"],"env":{"REDPEN_AGENT":"Claude Code"}}}} --tools  --allowedTools mcp__redpen --append-system-prompt Be brief. --session-id S"#,
                 "pi --mode rpc --tools bash --append-system-prompt Be brief. --session-id S",
-                "omp --mode=rpc --tools=bash --append-system-prompt=Be brief. --no-session",
+                "omp acp --tools= --append-system-prompt=Be brief.",
                 "pig --mode rpc --tools bash --append-system-prompt Be brief. --session-id S",
             ]
         );
+    }
+
+    #[test]
+    fn pi_and_its_kin_with_mcp_are_given_only_the_apps_server_in_a_project_file() {
+        let mut briefing = briefing("Be brief.");
+        briefing.server.name = "red-pen".into();
+        let session = Session {
+            id: "S".into(),
+            begun: false,
+        };
+        for (kind, file) in [
+            (AgentKind::Pi, ".pi/mcp.json"),
+            (AgentKind::Pig, ".pig/mcp.json"),
+        ] {
+            assert_eq!(
+                kind.arguments(&briefing, &session, true, &Chosen::default())
+                    .join(" "),
+                "--mode rpc --approve --tools mcp__red_pen__* --append-system-prompt Be brief. --session-id S",
+                "{kind:?}"
+            );
+            let (path, config) = kind.project_mcp(&briefing, kind.label()).unwrap();
+            assert_eq!(path, file);
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&config).unwrap(),
+                serde_json::json!({ "mcpServers": { "red-pen": {
+                    "command": "/Applications/Red Pen.app/Contents/MacOS/redpen",
+                    "args": ["mcp"],
+                    "env": { "REDPEN_AGENT": kind.label() },
+                    "exposure": "direct",
+                }}})
+            );
+        }
+        assert_eq!(AgentKind::Claude.project_mcp(&briefing, "x"), None);
     }
 
     #[test]
@@ -552,7 +816,7 @@ mod tests {
         briefing.server.agent_variable = None;
         briefing.server.args = vec![];
         let session = Session::new();
-        let arguments = AgentKind::Claude.arguments(&briefing, &session);
+        let arguments = AgentKind::Claude.arguments(&briefing, &session, false, &Chosen::default());
         let config = &arguments[arguments.iter().position(|a| a == "--mcp-config").unwrap() + 1];
         assert_eq!(
             config,
@@ -569,13 +833,14 @@ mod tests {
             begun: true,
         };
         let tail = |kind: AgentKind| {
-            let arguments = kind.arguments(&briefing, &session);
+            let arguments = kind.arguments(&briefing, &session, false, &Chosen::default());
             arguments[arguments.len() - 2..].join(" ")
         };
         assert_eq!(tail(AgentKind::Claude), "--resume S");
         assert_eq!(tail(AgentKind::Pi), "--session-id S");
         assert_eq!(tail(AgentKind::Pig), "--session-id S");
-        assert!(tail(AgentKind::Omp).ends_with("--no-session"));
+        // oh-my-pi is given its session over ACP, once it's started.
+        assert!(tail(AgentKind::Omp).ends_with("--append-system-prompt="));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "typecase-agent"
-description = "Running a coding agent of your own headless (Claude Code, Pi, oh-my-pi or Pi in Go), kept to an app's own tools, and keeping its conversations, with no UI dependency."
+description = "Running a coding agent of your own headless (Claude Code, Pi, oh-my-pi, Pi in Go or any ACP agent), kept to an app's own tools, and keeping its conversations, with no UI dependency."
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -10,5 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# ACP's types; with a system prompt for the session, which the agent advertises if it takes one.
+agent-client-protocol-schema = { version = "1.15.1", default-features = false, features = ["unstable_session_system_prompt"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

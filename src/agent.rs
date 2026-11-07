@@ -9,6 +9,11 @@
 //!
 //! The app says what the panel is about through [`AgentSetup`], shows it beside its own view, and tells it what's
 //! being looked at with [`AgentPanel::look_at`]. Links to the app's own things come back as [`AgentEvent::Link`].
+//!
+//! The header has the agent's model and effort to choose from, as the agent offers them, or as Claude Code's and the
+//! Pi family's command lines take them. A choice reaches an ACP agent as it runs; Claude Code and the Pi family are
+//! started again with it, going on with their session. What's chosen comes back as [`AgentEvent::Chose`], for the app
+//! to keep and give again through [`AgentSetup::chosen`].
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -20,16 +25,18 @@ use std::time::SystemTime;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use typecase_agent::transcript::{self, Entry};
-use typecase_agent::{Heard, Session, about, path};
+use typecase_agent::{Heard, Session, Talk, about, path, settings};
 
-pub use typecase_agent::{AgentKind, Briefing, Server};
+pub use typecase_agent::{AcpAgent, AgentKind, Briefing, Chosen, Server, Setting, SettingKind};
 
 /// The most agents left running at once. Past it, the one used longest ago that isn't answering is ended; its
 /// conversation resumes when it's next spoken to, where the agent can resume one.
@@ -41,6 +48,12 @@ const RECAP: usize = 20;
 /// The narrowest the panel can be dragged to, and the least it leaves the rest of the window.
 const NARROWEST: f32 = 260.;
 const LEAVES: f32 = 320.;
+
+/// Which ACP agent the app's settings name, if any.
+pub type ChooseAcp = Rc<dyn Fn(&App) -> Option<AcpAgent>>;
+
+/// What the app kept of what was chosen for each agent, from [`AgentEvent::Chose`].
+pub type ChosenFor = Rc<dyn Fn(&App, AgentKind) -> Chosen>;
 
 /// How an app sets up its Agent panel.
 pub struct AgentSetup {
@@ -54,6 +67,11 @@ pub struct AgentSetup {
     pub conversations: Option<PathBuf>,
     /// Which agent the app's settings choose, asked as each message is sent, so a change reaches the next one.
     pub agent: Rc<dyn Fn(&App) -> AgentKind>,
+    /// The ACP agent the app's settings name, for [`AgentKind::Acp`], asked as the agent is; none for an app that
+    /// offers none.
+    pub acp: Option<ChooseAcp>,
+    /// The model and effort chosen for each agent before, as the app kept them; none for each agent's own.
+    pub chosen: Option<ChosenFor>,
     pub wording: Wording,
     /// The line height answers are read at, as a multiple of the text size.
     pub line_height: f32,
@@ -116,6 +134,8 @@ pub enum AgentEvent {
     Link(SharedString),
     /// Dragged to a new width, or back to its own with none, for the app to keep.
     Resized(Option<f32>),
+    /// A model or effort was chosen for `agent`, for the app to keep and give again through [`AgentSetup::chosen`].
+    Chose { agent: AgentKind, chosen: Chosen },
 }
 
 /// What's been said in a conversation, in order.
@@ -130,6 +150,9 @@ enum Said {
 /// An agent's process, while it runs. Dropping it ends the agent.
 struct Running {
     kind: AgentKind,
+    /// What it's called, an ACP agent by its own name.
+    label: String,
+    talk: Talk,
     /// Which start of the agent this is, so the end of one that's been replaced isn't taken for the new one's.
     start: u64,
     child: Child,
@@ -162,6 +185,10 @@ struct Thread {
     saved: usize,
     /// Its file couldn't be written, which has been said once.
     unkept: bool,
+    /// What its ACP agent lets be chosen, as it last said.
+    settings: Vec<Setting>,
+    /// Its agent was chosen something it takes only on starting, so it's started again for the next message.
+    stale: bool,
 }
 
 /// A conversation's topic, as the app names it, or none for nothing in particular.
@@ -190,6 +217,10 @@ pub struct AgentPanel {
     clock: u64,
     scroll: ScrollHandle,
     width: Option<f32>,
+    /// What's been chosen for each agent while the panel's open, over what the app kept.
+    chosen: HashMap<AgentKind, Chosen>,
+    /// The models Pi and Pi in Go list, once they've been started.
+    models: HashMap<AgentKind, Vec<String>>,
     _input: Subscription,
 }
 
@@ -223,6 +254,8 @@ impl AgentPanel {
             shown: None,
             clock: 0,
             scroll: ScrollHandle::new(),
+            chosen: HashMap::new(),
+            models: HashMap::new(),
             _input: typed,
         }
     }
@@ -278,12 +311,14 @@ impl AgentPanel {
         let clock = self.clock;
         let thread = self.thread(&topic);
         thread.used = clock;
-        if thread
-            .running
-            .as_ref()
-            .is_some_and(|running| running.kind != kind)
+        if thread.stale
+            || thread
+                .running
+                .as_ref()
+                .is_some_and(|running| running.kind != kind)
         {
             thread.running = None;
+            thread.stale = false;
         }
         let mut message = message;
         if self.threads[&topic].running.is_none() {
@@ -303,15 +338,20 @@ impl AgentPanel {
                 );
             }
         }
-        let line = kind.say(&about(&message, topic.as_deref()));
         let stopped = self.setup.wording.say("The agent stopped listening", &[]);
         let thread = self.thread(&topic);
-        if let Err(error) = write(thread, &line) {
-            thread.running = None;
-            thread
-                .said
-                .push(Said::Failed(format!("{stopped}: {error}")));
-            return;
+        let lines = match &mut thread.running {
+            Some(running) => running.talk.say(&about(&message, topic.as_deref())),
+            None => vec![],
+        };
+        for line in lines {
+            if let Err(error) = write(thread, &line) {
+                thread.running = None;
+                thread
+                    .said
+                    .push(Said::Failed(format!("{stopped}: {error}")));
+                return;
+            }
         }
         thread.busy = true;
     }
@@ -322,6 +362,139 @@ impl AgentPanel {
         self.threads
             .entry(topic.clone())
             .or_insert_with(|| load(file))
+    }
+
+    /// What's chosen for `kind`: what was chosen while the panel's been open, or else what the app kept.
+    fn chosen_for(&self, kind: AgentKind, cx: &App) -> Chosen {
+        self.chosen.get(&kind).cloned().unwrap_or_else(|| {
+            self.setup
+                .chosen
+                .as_ref()
+                .map(|chosen| chosen(cx, kind))
+                .unwrap_or_default()
+        })
+    }
+
+    /// What the agent of the conversation showing lets be chosen: what its ACP agent said, or else what Claude Code's
+    /// and the Pi family's command lines take.
+    fn settings(&self, kind: AgentKind, cx: &App) -> Vec<Setting> {
+        if kind.speaks_acp() {
+            return self
+                .threads
+                .get(&self.looking_at)
+                .filter(|thread| {
+                    thread
+                        .running
+                        .as_ref()
+                        .is_some_and(|running| running.kind == kind)
+                })
+                .map(|thread| thread.settings.clone())
+                .unwrap_or_default();
+        }
+        let models = self.models.get(&kind).cloned().unwrap_or_default();
+        settings::line_settings(kind, &models, &self.chosen_for(kind, cx))
+    }
+
+    /// Chooses `value` for `setting` in the conversation showing, or the agent's own with none. An ACP agent takes it
+    /// as it runs; Claude Code and the Pi family are started again with it for the next message. A model or effort is
+    /// kept for the agent, for the conversations after.
+    pub fn choose(&mut self, setting: &Setting, value: Option<String>, cx: &mut Context<Self>) {
+        let kind = (self.setup.agent)(cx);
+        if matches!(setting.kind, SettingKind::Model | SettingKind::Effort) {
+            let chosen = self.chosen_for(kind, cx).with(setting.kind, value.clone());
+            self.chosen.insert(kind, chosen.clone());
+            cx.emit(AgentEvent::Chose {
+                agent: kind,
+                chosen,
+            });
+        }
+        let topic = self.looking_at.clone();
+        let thread = self.thread(&topic);
+        let line = match (&mut thread.running, &value) {
+            (Some(running), Some(value)) if running.kind == kind => {
+                running.talk.choose(&setting.id, value)
+            }
+            _ => None,
+        };
+        match line {
+            Some(line) => {
+                if write(thread, &line).is_err() {
+                    thread.running = None;
+                }
+            }
+            // Taken on starting.
+            None if !kind.speaks_acp() => thread.stale = true,
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// A menu of `setting`'s choices, named for the one chosen. Claude Code and the Pi family have their own model and
+    /// effort too, until one's chosen, and can go back to it.
+    fn menu(
+        &self,
+        setting: Setting,
+        kind: AgentKind,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let own = self.setup.wording.say("Default", &[]);
+        let current = setting.current.clone();
+        let shown = current
+            .as_ref()
+            .map(|value| {
+                setting
+                    .choices
+                    .iter()
+                    .find(|choice| &choice.value == value)
+                    .map_or_else(|| value.clone(), |choice| choice.name.clone())
+            })
+            .unwrap_or_else(|| own.clone());
+        let can_be_own = !kind.speaks_acp();
+        Button::new(SharedString::from(format!("agent-setting-{}", setting.id)))
+            .ghost()
+            .xsmall()
+            .label(format!("{}: {shown}", setting.name))
+            .dropdown_menu(move |mut menu: PopupMenu, _, _| {
+                menu = menu.scrollable(true).max_h(px(360.));
+                if can_be_own {
+                    let (view, setting) = (view.clone(), setting.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(own.clone())
+                            .checked(current.is_none())
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |this, cx| this.choose(&setting, None, cx));
+                            }),
+                    );
+                }
+                for choice in &setting.choices {
+                    let (view, chosen, value) =
+                        (view.clone(), setting.clone(), choice.value.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(choice.name.clone())
+                            .checked(current.as_deref() == Some(choice.value.as_str()))
+                            .on_click(move |_, _, cx| {
+                                let value = value.clone();
+                                view.update(cx, |this, cx| this.choose(&chosen, Some(value), cx));
+                            }),
+                    );
+                }
+                menu
+            })
+    }
+
+    /// The ACP agent the app's settings name, if `kind` is one.
+    fn acp_agent(&self, kind: AgentKind, cx: &App) -> Option<AcpAgent> {
+        if kind != AgentKind::Acp {
+            return None;
+        }
+        self.setup.acp.as_ref().and_then(|acp| acp(cx))
+    }
+
+    /// What `kind` is called: an ACP agent by the name it's given.
+    fn label(&self, kind: AgentKind, cx: &App) -> String {
+        self.acp_agent(kind, cx)
+            .map_or_else(|| kind.label().to_string(), |acp| acp.label)
     }
 
     /// Where `topic`'s conversation is kept, if conversations are.
@@ -389,8 +562,8 @@ impl AgentPanel {
         }
         match thread
             .running
-            .as_ref()
-            .and_then(|running| running.kind.stop())
+            .as_mut()
+            .and_then(|running| running.talk.stop())
         {
             Some(line) => {
                 let _ = write(thread, &line);
@@ -436,21 +609,52 @@ impl AgentPanel {
                 .map_err(|error| format!("{}: {error}", folder.display()))?;
         }
         let search = path::search_path(&folder.join("bin"));
-        let program = path::find(kind.program(), &search).ok_or_else(|| {
+        let acp = self.acp_agent(kind, cx);
+        let (name, label) = match &acp {
+            Some(acp) => (acp.command.clone(), acp.label.clone()),
+            None if kind == AgentKind::Acp => {
+                return Err(self
+                    .setup
+                    .wording
+                    .say("Choose the ACP agent to run in Settings", &[]));
+            }
+            None => (kind.program().to_string(), kind.label().to_string()),
+        };
+        let program = path::find(&name, &search).ok_or_else(|| {
             self.setup.wording.say(
                 "%{program} isn't installed, or isn't on your shell's PATH",
-                &[("program", kind.program())],
+                &[("program", &name)],
             )
         })?;
+        // ACP asks for where the agent works as an absolute path.
+        let cwd = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
         let briefing = self.setup.briefing.clone();
+        // Pi and Pi in Go with MCP built in are given the app's server in a project file of the folder's, made each start
+        // so it names the app as it is now.
+        let mcp = matches!(kind, AgentKind::Pi | AgentKind::Pig)
+            && path::has_builtin_mcp(&program, &search);
+        let chosen = self.chosen_for(kind, cx);
+        if matches!(kind, AgentKind::Pi | AgentKind::Pig) && !self.models.contains_key(&kind) {
+            self.models.insert(kind, path::models(&program, &search));
+        }
+        if mcp && let Some((file, config)) = kind.project_mcp(&briefing, &label) {
+            let file = folder.join(file);
+            file.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&file, config))
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+        }
         let file = self.file(topic);
         self.clock += 1;
         let start = self.clock;
         let thread = self.thread(topic);
-        // A session is the agent's own, so a conversation that changes agent starts a new one.
+        // A session is the agent's own, so a conversation that changes agent starts a new one. An ACP agent names its
+        // own, which is kept when it does.
         if thread.session.as_ref().is_none_or(|(had, _)| *had != kind) {
             let session = Session::new();
-            if let Some(file) = &file {
+            if let Some(file) = &file
+                && kind.takes_session_id()
+            {
                 let _ = transcript::append(
                     file,
                     &[Entry::Session {
@@ -464,17 +668,32 @@ impl AgentPanel {
         let Some((_, session)) = &mut thread.session else {
             unreachable!("made above");
         };
+        let arguments = match &acp {
+            Some(acp) => acp.args.clone(),
+            None => kind.arguments(&briefing, session, mcp, &chosen),
+        };
+        let (talk, opening) = Talk::new(
+            kind,
+            &briefing,
+            &label,
+            session,
+            &cwd.to_string_lossy(),
+            &chosen,
+        );
         let mut command = Command::new(&program);
         command
-            .args(kind.arguments(&briefing, session))
+            .args(arguments)
             .current_dir(&folder)
             .env("PATH", &search)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(acp) = &acp {
+            command.envs(&acp.env);
+        }
         // So what it writes through the app's command says who wrote it, as the MCP server's does.
         if let Some(variable) = &briefing.server.agent_variable {
-            command.env(variable, kind.label());
+            command.env(variable, &label);
         }
         let mut child = command
             .spawn()
@@ -505,10 +724,15 @@ impl AgentPanel {
         });
         thread.running = Some(Running {
             kind,
+            label,
+            talk,
             start,
             child,
             stdin,
         });
+        for line in opening {
+            write(thread, &line).map_err(|error| format!("{}: {error}", program.display()))?;
+        }
 
         let (lines, mut heard) = unbounded::<String>();
         std::thread::spawn(move || {
@@ -542,6 +766,7 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) {
         let showing = *topic == self.looking_at;
+        let file = self.file(topic);
         let Some(thread) = self.threads.get_mut(topic) else {
             return;
         };
@@ -553,7 +778,11 @@ impl AgentPanel {
         {
             return;
         }
-        for heard in kind.hear(line) {
+        let heard = match &mut thread.running {
+            Some(running) => running.talk.hear(line),
+            None => vec![],
+        };
+        for heard in heard {
             match heard {
                 Heard::Text(text) => match thread.said.last_mut() {
                     Some(Said::Agent(reply)) => reply.push_str(&text),
@@ -568,6 +797,19 @@ impl AgentPanel {
                 Heard::Answer(line) => {
                     let _ = write(thread, &line);
                 }
+                Heard::Session(id) => {
+                    if let Some(file) = &file {
+                        let _ = transcript::append(
+                            file,
+                            &[Entry::Session {
+                                agent: kind,
+                                id: id.clone(),
+                            }],
+                        );
+                    }
+                    thread.session = Some((kind, Session { id, begun: true }));
+                }
+                Heard::Settings(settings) => thread.settings = settings,
             }
         }
         let next = (!thread.busy).then(|| thread.waiting.pop_front()).flatten();
@@ -596,7 +838,7 @@ impl AgentPanel {
             .lock()
             .map(|text| text.trim().to_string())
             .unwrap_or_default();
-        let mut why = wording.say("%{agent} stopped.", &[("agent", running.kind.label())]);
+        let mut why = wording.say("%{agent} stopped.", &[("agent", &running.label)]);
         if !complaint.is_empty() {
             why.push_str(&format!("\n\n```\n{complaint}\n```"));
         }
@@ -642,8 +884,17 @@ impl Render for AgentPanel {
             self.scroll.scroll_to_bottom();
         }
         let panel = cx.entity().downgrade();
+        let shown_agent = (self.setup.agent)(cx);
+        let menus: Vec<AnyElement> = self
+            .settings(shown_agent, cx)
+            .into_iter()
+            .filter(|setting| matches!(setting.kind, SettingKind::Model | SettingKind::Effort))
+            .filter(|setting| !setting.choices.is_empty())
+            .map(|setting| self.menu(setting, shown_agent, cx).into_any_element())
+            .collect();
         let theme = cx.theme();
         let kind = (self.setup.agent)(cx);
+        let label = self.label(kind, cx);
         let wording = &self.setup.wording;
         let reading = relative(self.setup.line_height);
         let topic = self.looking_at.clone();
@@ -715,11 +966,10 @@ impl Render for AgentPanel {
                 .text_sm()
                 .text_color(theme.muted_foreground)
                 .child(match &topic {
-                    Some(topic) => fill(
-                        &wording.empty_topic,
-                        &[("agent", kind.label()), ("topic", topic)],
-                    ),
-                    None => fill(&wording.empty_general, &[("agent", kind.label())]),
+                    Some(topic) => {
+                        fill(&wording.empty_topic, &[("agent", &label), ("topic", topic)])
+                    }
+                    None => fill(&wording.empty_general, &[("agent", &label)]),
                 })
         });
         let title = topic.clone().unwrap_or_else(|| wording.general.clone());
@@ -775,13 +1025,16 @@ impl Render for AgentPanel {
                                     .text_color(theme.foreground)
                                     .child(title),
                             )
-                            .child(kind.label()),
+                            .child(label),
                     )
                     .when(busy, |header| header.child(answering))
                     .when(!busy && answering_elsewhere > 0, |header| {
                         header.child(elsewhere)
                     }),
             )
+            .when(!menus.is_empty(), |panel| {
+                panel.child(h_flex().px_2().pb_1().gap_1().children(menus))
+            })
             .child(
                 v_flex()
                     .id("agent-said")
@@ -899,5 +1152,126 @@ mod tests {
         assert_eq!(agent, typecase_agent::AgentKind::Pi);
         assert!(session.begun, "resumed, not begun again");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A panel for Claude Code, in a window, with what it says.
+    fn claude_panel(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<super::AgentPanel>,
+        std::rc::Rc<std::cell::RefCell<Vec<super::AgentEvent>>>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        use std::rc::Rc;
+        cx.update(gpui_kit::init);
+        let said = Rc::new(std::cell::RefCell::new(vec![]));
+        let heard = said.clone();
+        let folder =
+            std::env::temp_dir().join(format!("typecase-panel-menus-{}", std::process::id()));
+        let kept = Rc::new(std::cell::RefCell::new(None));
+        let keep = kept.clone();
+        let (_, cx) = cx.add_window_view(
+            move |window, cx: &mut gpui_kit::Context<gpui_kit::base::Root>| {
+                let setup = super::AgentSetup {
+                    briefing: super::Briefing {
+                        prompt: String::new(),
+                        server: super::Server {
+                            name: "app".into(),
+                            command: "app".into(),
+                            args: vec![],
+                            agent_variable: None,
+                        },
+                    },
+                    command: None,
+                    folder,
+                    conversations: None,
+                    agent: Rc::new(|_| super::AgentKind::Claude),
+                    acp: None,
+                    chosen: Some(Rc::new(|_, _| super::Chosen {
+                        model: Some("sonnet".into()),
+                        effort: None,
+                    })),
+                    wording: super::Wording::english(
+                        "Ask",
+                        "All",
+                        "Ask %{agent}.",
+                        "Ask %{agent}.",
+                        "Answering",
+                    ),
+                    line_height: 1.5,
+                    width: None,
+                };
+                let panel = cx.new(|cx| super::AgentPanel::new(setup, window, cx));
+                cx.subscribe(&panel, move |_, _, event: &super::AgentEvent, _| {
+                    heard.borrow_mut().push(event.clone())
+                })
+                .detach();
+                *keep.borrow_mut() = Some(panel.clone());
+                gpui_kit::base::Root::new(panel, window, cx)
+            },
+        );
+        let panel = kept.borrow_mut().take().unwrap();
+        cx.run_until_parked();
+        (panel, said, cx)
+    }
+
+    #[gpui_kit::test]
+    fn claude_codes_model_and_effort_are_offered_and_a_choice_kept_for_its_next_start(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AgentEvent, AgentKind, Chosen, SettingKind};
+        let (panel, said, cx) = claude_panel(cx);
+        let settings = panel.read_with(cx, |panel, cx| panel.settings(AgentKind::Claude, cx));
+        let model = settings
+            .iter()
+            .find(|setting| setting.kind == SettingKind::Model)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            model.current.as_deref(),
+            Some("sonnet"),
+            "as the app kept it"
+        );
+        panel.update(cx, |panel, cx| {
+            panel.choose(&model, Some("opus".into()), cx)
+        });
+        assert_eq!(
+            *said.borrow(),
+            [AgentEvent::Chose {
+                agent: AgentKind::Claude,
+                chosen: Chosen {
+                    model: Some("opus".into()),
+                    effort: None
+                }
+            }]
+        );
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(
+                panel.chosen_for(AgentKind::Claude, cx).model.as_deref(),
+                Some("opus")
+            );
+            assert!(panel.threads[&None].stale, "started again with it");
+        });
+        let effort = settings
+            .iter()
+            .find(|setting| setting.kind == SettingKind::Effort)
+            .unwrap()
+            .clone();
+        panel.update(cx, |panel, cx| {
+            panel.choose(&effort, Some("high".into()), cx)
+        });
+        panel.update(cx, |panel, cx| panel.choose(&model, None, cx));
+        assert_eq!(
+            said.borrow().last(),
+            Some(&AgentEvent::Chose {
+                agent: AgentKind::Claude,
+                chosen: Chosen {
+                    model: None,
+                    effort: Some("high".into())
+                }
+            }),
+            "back to its own model, keeping the effort"
+        );
     }
 }

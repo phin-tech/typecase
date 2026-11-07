@@ -9,7 +9,7 @@ use gpui_kit::*;
 pub const SIZE: Pixels = px(30.);
 const DOT: f32 = 10.;
 
-/// A pulsing dot in `color`, [`SIZE`] across. Give it an `on_click` to open what it's for.
+/// A pulsing dot in `color`, 30px across. Give it an `on_click` to open what it's for.
 pub fn beacon(id: impl Into<ElementId>, color: Hsla) -> Beacon {
     Beacon {
         id: id.into(),

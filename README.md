@@ -358,18 +358,37 @@ command line can read what's typed to it the same way.
 
 ## Agent panel
 
-A panel to talk to your own coding agent in, from Red Pen: Claude Code, Pi, oh-my-pi or Pi in Go, the program the
-person already uses, run headless and signed in as they are, so it's paid for as their own use of it is.
+A panel to talk to your own coding agent in, from Red Pen: Claude Code, Pi, oh-my-pi, Pi in Go, or any agent that
+speaks the [Agent Client Protocol](https://agentclientprotocol.com), the program the person already uses, run
+headless and signed in as they are, so it's paid for as their own use of it is.
 
 - **Kept to the app's tools.** Claude Code gets the app's MCP server and none of its own tools (`--tools ""`): allowing
   only the app's shell command isn't enough, since it runs commands it judges read-only, such as `ls`, without
-  asking. The Pi family have only their shell, in an empty folder of the app's with the app's command linked into it.
+  asking. oh-my-pi is run over ACP (`omp acp --tools=`) and gets the same. So do Pi and Pi in Go with MCP built in
+  (Pi 1.x): the app's server is written into the folder they work in (`.pi/mcp.json`, `.pig/mcp.json`), which is
+  trusted for the run (`--approve`), and only its tools are allowed (`--tools 'mcp__app__*'`). An older Pi has only
+  its shell, in that folder with the app's command linked into it.
+- **Any ACP agent**, as `AgentKind::Acp`: the app's settings name its command, as an `AcpAgent`, given by
+  `AgentSetup::acp`. It gets the app's MCP server, its briefing as its system prompt if it takes one (or else before
+  the first message), and is refused permission for anything but the app's own tools, though what it does without
+  asking is its own. An agent that needs signing in says how.
+- **From the ACP registry**, the list editors such as Zed show: `typecase_agent::registry::Registry::fetch(cache)`
+  reads it (an hour old at most), and `registry::prepare(agent, folder, search)` makes one ready as an `AcpAgent`, off
+  the main thread, when it's chosen. An npm agent (Codex, Claude) is installed once into a folder of its own at the
+  registry's version and run with `node`, as Zed does; a binary one (OpenCode, Cursor) is the one on the `PATH`, or
+  else downloaded, checked against its sha256 and unpacked; a Python one is run by `uvx`.
+- **Model and effort**, chosen from menus under the header, as the agent offers them (an ACP agent says its own, as
+  Codex's 8 models and reasoning efforts), or as Claude Code's and the Pi family's command lines take them
+  (`--model`, `--effort`, `--thinking`). An ACP agent takes a choice as it runs; the others are started again with it,
+  going on with their session. `AgentEvent::Chose` says what was chosen, for the app to keep and give again through
+  `AgentSetup::chosen`. Each ACP agent is also put in its most careful mode (Codex's `read-only`, Cursor's `ask`,
+  Claude's `default`, OpenCode's `plan`), so it asks before doing what the app's tools don't, and is refused.
 - **A conversation for each thing the app names**, such as a pull request or a Note, and one for nothing in
   particular. Each has its own agent, so one answers while you read another; past three, the one used longest ago is
   ended, and resumed when it's next spoken to. A message sent while the agent answers waits its turn.
 - **Kept between runs**, a JSONL file each, with the agent's session id, so it's shown again and the agent goes on
-  where it left off. oh-my-pi can't resume, so it's told the last of the conversation. New Conversation puts the file
-  aside rather than deleting it.
+  where it left off: an ACP agent names its own session, which is kept when it does, and resumed (or loaded) next
+  time. New Conversation puts the file aside rather than deleting it.
 
 ```rust
 use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Server, Wording};
@@ -381,6 +400,8 @@ let panel = cx.new(|cx| AgentPanel::new(AgentSetup {
     folder: caches.join("agent"),
     conversations: Some(config.join("conversations")),
     agent: Rc::new(|cx| settings(cx).agent),
+    acp: Some(Rc::new(|cx| settings(cx).acp_agent.clone())), // for AgentKind::Acp, or None
+    chosen: Some(Rc::new(|cx, agent| settings(cx).chosen(agent))), // as AgentEvent::Chose said, or None
     wording: Wording::english("Ask about this Note…", "All Notes", "Ask %{agent} about %{topic}.",
         "Ask %{agent} about any Note.", "Answering… ⌘. stops"),
     line_height: 1.75,
@@ -390,9 +411,10 @@ panel.update(cx, |panel, _| panel.look_at(Some("plan.md".into()))); // as the ap
 ```
 
 `AgentEvent::Link` brings back links in an answer to the app's own things (links to the web open by themselves),
-and `AgentEvent::Resized` the width to keep. `stop`, `clear`, `send_in` and `draft` are the panel's Commands and
-what the app does with it; the keys and menus are the app's. Running an agent with no UI is `typecase-agent`:
-`AgentKind`'s arguments, `say` and `hear` for each protocol, and `transcript` for the files.
+`AgentEvent::Resized` the width to keep, and `AgentEvent::Chose` the model and effort. `stop`, `clear`, `send_in` and
+`draft` are the panel's Commands and what the app does with it; the keys and menus are the app's. Running an agent with
+no UI is `typecase-agent`: `AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp`
+is the ACP client on its own), and `transcript` for the files.
 
 ## Tour
 
@@ -449,9 +471,9 @@ let tour = cx.new(|cx| Tour::new(steps, cx).with_style(TourStyle::hand_drawn()))
 let tour = cx.new(|cx| Tour::new(steps, cx).with_style(TourStyle::default().ring(green).card_radius(px(16.))));
 ```
 
-[docs/tour.md](docs/tour.md) goes through adding one to an app, step by step. `cargo run --example tour` is a pretend notes app with a tour of each kind of step; its Look button (or L) goes
-through plain, hand-drawn, highlighter, its own colours and a card of its own; with the highlighter, the swatches or 1
-to 5 choose its colour.
+[docs/tour.md](docs/tour.md) goes through adding one to an app, step by step. `cargo run --example tour` is a pretend
+notes app with a tour of each kind of step; its Look button (or L) goes through plain, hand-drawn, highlighter, its own
+colours and a card of its own; with the highlighter, the swatches or 1 to 5 choose its colour.
 
 ## Toasts
 
