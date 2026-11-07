@@ -8,7 +8,9 @@
 //! An app can give it more lists than its commands, each a [`Source`] chosen by the first character typed: `#` for
 //! headings, `/` for notes. What a command carries is the app's own type, given back when it's chosen, and a source
 //! can have keys of its own that act on the selected command, narrow to one kind of command, or hold commands
-//! nested under others that Tab goes into.
+//! nested under others that Tab goes into. A source can be [searched](Source::searched) by the app instead, as a
+//! query box is, with the palette showing its answers, its suggestions for the word being typed and the finished
+//! words as chips.
 //!
 //! Keys: type to narrow the list, Up and Down (or `ctrl-p` and `ctrl-n`) move, Return runs, Escape or `ctrl-g`
 //! dismisses. Tab goes into the selected command's nested ones, and Shift-Tab, or Backspace with nothing typed,
@@ -171,6 +173,8 @@ pub struct Source<T = String> {
     commands: Vec<Command<T>>,
     keys: Vec<Key>,
     narrows: Vec<(char, String)>,
+    /// Whether the app finds what's typed, rather than the palette matching its commands.
+    searched: bool,
 }
 
 impl<T> Source<T> {
@@ -186,7 +190,16 @@ impl<T> Source<T> {
             commands,
             keys: Vec::new(),
             narrows: Vec::new(),
+            searched: false,
         }
+    }
+
+    /// Makes this a list the app finds for itself, as a query box's results. The palette says
+    /// [`PaletteEvent::Query`] with what's typed after the prefix whenever it changes, shows the commands the app
+    /// gives back with [`CommandPalette::set_commands`] in its order, and shows each finished word as a chip.
+    pub fn searched(mut self) -> Self {
+        self.searched = true;
+        self
     }
 
     /// Makes `keys` say [`PaletteEvent::Key`] with `action` and the selected command, while this list shows.
@@ -213,6 +226,11 @@ pub enum PaletteEvent<T = String> {
         action: String,
         command: Option<T>,
     },
+    /// What's typed into a [`Source::searched`] list changed, or it was chosen: what's typed after its prefix, for
+    /// the app to find and show with [`CommandPalette::set_commands`].
+    Query(String),
+    /// The selection moved by a key, onto this command if anything matches, as when a preview should follow it.
+    Moved(Option<T>),
     Dismissed,
 }
 
@@ -291,6 +309,14 @@ pub struct CommandPalette<T = String> {
     rows: usize,
     /// Why the last key did nothing, from the app, shown where the eye already is.
     notice: Option<String>,
+    /// What the word being typed could become, from the app, with Tab taking the chosen one.
+    suggestions: Vec<String>,
+    /// Which of `suggestions` Tab takes.
+    suggested: usize,
+    /// What the app calls each finished word in a searched list, in order, shown on its chip in place of it.
+    chips: Vec<String>,
+    /// Lines under the list from the app, such as the start of what's selected.
+    preview: Vec<String>,
     focus: FocusHandle,
 }
 
@@ -317,6 +343,10 @@ impl<T: Clone + 'static> CommandPalette<T> {
             top: 0,
             rows: ROWS,
             notice: None,
+            suggestions: Vec::new(),
+            suggested: 0,
+            chips: Vec::new(),
+            preview: Vec::new(),
             focus,
         };
         palette.filter();
@@ -346,6 +376,59 @@ impl<T: Clone + 'static> CommandPalette<T> {
     pub fn narrow(mut self, sigil: char, kind: impl Into<String>) -> Self {
         self.sources[0].narrows.push((sigil, kind.into()));
         self
+    }
+
+    /// [`Source::searched`] for the commands shown when no prefix is typed, as for a palette that's only a query
+    /// box. The app finds what it opens with itself, since nothing is listening yet.
+    pub fn searched(mut self) -> Self {
+        self.sources[0].searched = true;
+        self
+    }
+
+    /// Replaces what's typed, as when opening on a saved query, without saying [`PaletteEvent::Query`]: the app
+    /// that typed it knows.
+    pub fn set_query(&mut self, query: impl Into<String>, cx: &mut Context<Self>) {
+        self.scopes.clear();
+        self.query = query.into();
+        self.chips.clear();
+        self.filter();
+        cx.notify();
+    }
+
+    /// What's typed after the prefix of the list showing: what [`PaletteEvent::Query`] last said, in a searched
+    /// list, for an app to check results that come in later are still wanted.
+    pub fn search(&self) -> &str {
+        self.searched_for().0
+    }
+
+    /// Adds to the commands of the list showing, as for results that come in later, keeping the selection.
+    pub fn add_commands(&mut self, commands: Vec<Command<T>>, cx: &mut Context<Self>) {
+        let mut all = std::mem::take(&mut self.sources[self.active].commands);
+        all.extend(commands);
+        self.set_commands(all, cx);
+    }
+
+    /// What the word being typed could become, shown under the line typed into. Tab takes the chosen one, and Left
+    /// and Right choose. A new list starts on its first.
+    pub fn set_suggestions(&mut self, suggestions: Vec<String>, cx: &mut Context<Self>) {
+        if self.suggestions != suggestions {
+            self.suggested = 0;
+        }
+        self.suggestions = suggestions;
+        cx.notify();
+    }
+
+    /// What to call each finished word on its chip, in order, as `due before Friday` for `due:<fri`. A word with
+    /// none shows as typed. They're forgotten when what's typed changes.
+    pub fn set_chips(&mut self, chips: Vec<String>, cx: &mut Context<Self>) {
+        self.chips = chips;
+        cx.notify();
+    }
+
+    /// Lines shown under the list, such as the start of the selected Note. An empty list shows none.
+    pub fn set_preview(&mut self, preview: Vec<String>, cx: &mut Context<Self>) {
+        self.preview = preview;
+        cx.notify();
     }
 
     /// Replaces the commands of the list showing, keeping what's typed and as close to the selection as it can.
@@ -419,14 +502,21 @@ impl<T: Clone + 'static> CommandPalette<T> {
             .unwrap_or(0);
     }
 
+    fn is_searched(&self) -> bool {
+        self.sources[self.active].searched
+    }
+
     /// What's typed without the prefix or sigil that chose what shows, and the kind a sigil keeps.
-    fn search(&self) -> (&str, Option<&str>) {
+    fn searched_for(&self) -> (&str, Option<&str>) {
         let source = &self.sources[self.active];
         let mut search = self.query.as_str();
         if let Some(prefix) = source.prefix
             && self.scopes.is_empty()
         {
             search = search.strip_prefix(prefix).unwrap_or(search);
+        }
+        if source.searched {
+            return (search, None);
         }
         for (sigil, kind) in &source.narrows {
             if let Some(rest) = search.strip_prefix(*sigil) {
@@ -442,8 +532,18 @@ impl<T: Clone + 'static> CommandPalette<T> {
             .scopes
             .last()
             .map_or(0..self.commands().len(), |scope| scope.commands.clone());
-        let (search, kind) = self.search();
-        self.found = find(search, self.commands(), shown, kind);
+        self.found = if self.is_searched() {
+            // The app found them, so they show as given.
+            shown
+                .map(|index| Found {
+                    index,
+                    highlight: Vec::new(),
+                })
+                .collect()
+        } else {
+            let (search, kind) = self.searched_for();
+            find(search, self.commands(), shown, kind)
+        };
         self.selected = 0;
         self.top = 0;
     }
@@ -457,8 +557,65 @@ impl<T: Clone + 'static> CommandPalette<T> {
         }
     }
 
-    fn step(&mut self, delta: isize) {
+    fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let was = self.selected;
         self.select(self.selected.saturating_add_signed(delta));
+        if self.selected != was {
+            cx.emit(PaletteEvent::Moved(
+                self.selected().map(|command| command.action.clone()),
+            ));
+        }
+    }
+
+    /// The finished words of a searched list, and the one still being typed.
+    fn words(&self) -> (Vec<&str>, &str) {
+        typecase_query::typed_words(self.search())
+    }
+
+    /// Replaces the word being typed with the chosen suggestion, and finishes it unless it's a key waiting for its
+    /// value: `due:`.
+    fn take_suggestion(&mut self, cx: &mut Context<Self>) {
+        let Some(word) = self.suggestions.get(self.suggested).cloned() else {
+            return;
+        };
+        let start = self.query.len() - self.words().1.len();
+        self.query.truncate(start);
+        self.query.push_str(&word);
+        if !word.ends_with(':') {
+            self.query.push(' ');
+        }
+        self.query_changed(cx);
+    }
+
+    /// Takes a finished word out of a searched list's query, as when its chip is clicked.
+    fn remove_word(&mut self, index: usize, cx: &mut Context<Self>) {
+        let (mut words, last) = self.words();
+        if index >= words.len() {
+            return;
+        }
+        words.remove(index);
+        let mut text = words.join(" ");
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(last);
+        let prefix = self.query.len() - self.search().len();
+        self.query = format!("{}{text}", &self.query[..prefix]);
+        self.query_changed(cx);
+    }
+
+    fn step_suggestion(&mut self, delta: isize) {
+        let last = self.suggestions.len().saturating_sub(1);
+        self.suggested = self.suggested.saturating_add_signed(delta).min(last);
+    }
+
+    /// Tab: takes a suggestion in a searched list that has one, or goes into the selected command.
+    fn tab(&mut self, cx: &mut Context<Self>) {
+        if self.is_searched() && !self.suggestions.is_empty() {
+            self.take_suggestion(cx);
+        } else {
+            self.enter();
+        }
     }
 
     fn run(&self, row: usize, cx: &mut Context<Self>) {
@@ -500,6 +657,9 @@ impl<T: Clone + 'static> CommandPalette<T> {
     fn hint(&self) -> Option<String> {
         let source = &self.sources[self.active];
         let mut parts = Vec::new();
+        if source.searched && !self.suggestions.is_empty() {
+            parts.extend(["tab take".to_string(), "←→ choose".to_string()]);
+        }
         if source.commands.iter().any(|command| command.depth > 0) {
             parts.extend(["tab into".to_string(), "shift-tab out".to_string()]);
         }
@@ -534,9 +694,18 @@ impl<T: Clone + 'static> CommandPalette<T> {
             .join(" › ")
     }
 
-    fn query_changed(&mut self) {
+    fn query_changed(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
+        self.chips.clear();
+        let was = self.active;
         self.filter();
+        if self.active != was {
+            self.suggestions.clear();
+            self.preview.clear();
+        }
+        if self.is_searched() {
+            cx.emit(PaletteEvent::Query(self.search().to_string()));
+        }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -546,14 +715,16 @@ impl<T: Clone + 'static> CommandPalette<T> {
             "escape" => cx.emit(PaletteEvent::Dismissed),
             "g" if control => cx.emit(PaletteEvent::Dismissed),
             "enter" => self.run(self.selected, cx),
-            "down" => self.step(1),
-            "n" if control => self.step(1),
-            "up" => self.step(-1),
-            "p" if control => self.step(-1),
+            "down" => self.step(1, cx),
+            "n" if control => self.step(1, cx),
+            "up" => self.step(-1, cx),
+            "p" if control => self.step(-1, cx),
+            "left" if self.is_searched() => self.step_suggestion(-1),
+            "right" if self.is_searched() => self.step_suggestion(1),
             "backspace" if self.query.is_empty() => self.leave(),
             "backspace" => {
                 self.query.pop();
-                self.query_changed();
+                self.query_changed(cx);
             }
             _ => {
                 if let Some(key) = self.sources[self.active]
@@ -570,7 +741,7 @@ impl<T: Clone + 'static> CommandPalette<T> {
                     && !keystroke.modifiers.platform
                 {
                     self.query.push_str(text);
-                    self.query_changed();
+                    self.query_changed(cx);
                 }
             }
         }
@@ -628,6 +799,52 @@ impl<T: Clone + 'static> Render for CommandPalette<T> {
         let rows: Vec<_> = (self.top..end).map(|row| self.row(row, cx)).collect();
         let empty = rows.is_empty();
         let muted = cx.theme().muted_foreground;
+        let selection = cx.theme().selection;
+        let searched = self.is_searched();
+        // A searched list shows its finished words as chips, and only the word being typed as text.
+        let (chips, typed): (Vec<_>, String) = if searched {
+            let (words, last) = self.words();
+            let chips = words
+                .iter()
+                .enumerate()
+                .map(|(index, word)| {
+                    let label = self.chips.get(index).cloned().unwrap_or(word.to_string());
+                    div()
+                        .id(("palette-chip", index))
+                        .debug_selector(move || format!("palette-chip-{index}"))
+                        .flex()
+                        .gap_1()
+                        .px_2()
+                        .rounded_md()
+                        .bg(selection)
+                        .cursor_pointer()
+                        .child(label)
+                        .child("×")
+                        .on_click(cx.listener(move |palette, _, _, cx| {
+                            palette.remove_word(index, cx);
+                            cx.notify();
+                        }))
+                })
+                .collect();
+            (chips, last.to_string())
+        } else {
+            (Vec::new(), self.query.clone())
+        };
+        let suggestions: Vec<_> = if searched {
+            self.suggestions
+                .iter()
+                .enumerate()
+                .map(|(index, word)| {
+                    div()
+                        .px_1()
+                        .rounded_sm()
+                        .when(index == self.suggested, |this| this.bg(selection))
+                        .child(word.clone())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let footer = |text: String| {
             div()
                 .px_3()
@@ -643,7 +860,7 @@ impl<T: Clone + 'static> Render for CommandPalette<T> {
             .key_context(CONTEXT)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|palette, _: &IntoNested, _, cx| {
-                palette.enter();
+                palette.tab(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|palette, _: &OutOfNested, _, cx| {
@@ -666,12 +883,39 @@ impl<T: Clone + 'static> Render for CommandPalette<T> {
                     .py_2()
                     .border_b_1()
                     .border_color(cx.theme().border)
+                    .flex_wrap()
                     .child(div().text_color(muted).child(self.title()))
-                    .child(self.query.clone()),
+                    .children(chips)
+                    .child(typed),
             )
+            .when(!suggestions.is_empty(), |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .text_color(muted)
+                        .children(suggestions),
+                )
+            })
             .child(div().py_1().flex().flex_col().children(rows))
-            .when(empty, |this| {
+            .when(empty && !(searched && self.search().is_empty()), |this| {
                 this.child(div().px_3().pb_2().text_color(muted).child("nothing found"))
+            })
+            .when(!self.preview.is_empty(), |this| {
+                this.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .text_color(muted)
+                        .children(self.preview.iter().map(|line| div().child(line.clone()))),
+                )
             })
             .when_some(self.notice.clone(), |this, notice| {
                 this.child(
@@ -748,6 +992,15 @@ mod tests {
         });
         let palette = made.borrow_mut().take().unwrap();
         (palette, said, cx)
+    }
+
+    /// What was run, leaving out the selection moving.
+    fn runs<T: Clone>(said: &Said<T>) -> Vec<PaletteEvent<T>> {
+        said.borrow()
+            .iter()
+            .filter(|event| matches!(event, PaletteEvent::Run(_)))
+            .cloned()
+            .collect()
     }
 
     /// A focused palette of `commands` showing `rows` at once, and everything it says.
@@ -831,7 +1084,7 @@ mod tests {
     fn arrows_and_ctrl_n_p_move_and_stop_at_the_ends(cx: &mut TestAppContext) {
         let (_, said, cx) = palette(cx, commands(), 14);
         cx.simulate_keystrokes("up down ctrl-n ctrl-n ctrl-n ctrl-n ctrl-p enter");
-        assert_eq!(*said.borrow(), [PaletteEvent::Run("app.quit".into())]);
+        assert_eq!(runs(&said), [PaletteEvent::Run("app.quit".into())]);
     }
 
     #[gpui_kit::test]
@@ -877,7 +1130,7 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("palette-row-0").is_some(), "and back");
         cx.simulate_keystrokes("enter");
-        assert_eq!(*said.borrow(), [PaletteEvent::Run("app.0".into())]);
+        assert_eq!(runs(&said), [PaletteEvent::Run("app.0".into())]);
     }
 
     #[gpui_kit::test]
@@ -997,10 +1250,13 @@ mod tests {
         cx.simulate_keystrokes("down ctrl-d");
         assert_eq!(
             *said.borrow(),
-            [PaletteEvent::Key {
-                action: "task.done".into(),
-                command: Some(Target::Event(0)),
-            }]
+            [
+                PaletteEvent::Moved(Some(Target::Event(0))),
+                PaletteEvent::Key {
+                    action: "task.done".into(),
+                    command: Some(Target::Event(0)),
+                },
+            ]
         );
         assert_eq!(
             palette.read_with(cx, |palette, _| palette.query().to_string()),
@@ -1115,5 +1371,193 @@ mod tests {
             ["save", "quit"],
             "the others are as they were"
         );
+    }
+
+    /// Commands, with a query box under `?` that finds the commands whose label has every finished word.
+    fn query_box(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<CommandPalette<Target>>,
+        Said<Target>,
+        &mut VisualTestContext,
+    ) {
+        open(cx, |window, cx| {
+            let commands = vec![Command::new("save", Target::Action("file.save"))];
+            CommandPalette::new("run", commands, window, cx).source(
+                Source::new('?', "query", Vec::new()).searched().key(
+                    "ctrl-l",
+                    "insert",
+                    "query.insert",
+                ),
+            )
+        })
+    }
+
+    fn queries<T: Clone>(said: &Said<T>) -> Vec<String> {
+        said.borrow()
+            .iter()
+            .filter_map(|event| match event {
+                PaletteEvent::Query(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_searched_source_asks_the_app_and_shows_its_answer_as_given(cx: &mut TestAppContext) {
+        let (palette, said, cx) = query_box(cx);
+        cx.simulate_input("?due");
+        assert_eq!(queries(&said), ["", "d", "du", "due"]);
+        assert!(
+            labels(&palette, cx).is_empty(),
+            "nothing until the app answers"
+        );
+        palette.update(cx, |palette, cx| {
+            assert_eq!(palette.search(), "due");
+            palette.set_commands(
+                vec![
+                    Command::new("pay rent", Target::Task(0)),
+                    Command::new("water plants", Target::Task(1)),
+                ],
+                cx,
+            );
+        });
+        assert_eq!(
+            labels(&palette, cx),
+            ["pay rent", "water plants"],
+            "not matched again by the palette"
+        );
+        cx.simulate_keystrokes("down");
+        palette.update(cx, |palette, cx| {
+            palette.add_commands(vec![Command::new("lunch", Target::Event(0))], cx)
+        });
+        assert_eq!(labels(&palette, cx).len(), 3);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            runs(&said),
+            [PaletteEvent::Run(Target::Task(1))],
+            "the selection stayed"
+        );
+        cx.simulate_keystrokes("backspace backspace backspace backspace");
+        assert_eq!(
+            labels(&palette, cx),
+            ["save"],
+            "without the prefix, the commands"
+        );
+        assert_eq!(queries(&said).len(), 7, "and leaving says nothing");
+    }
+
+    #[gpui_kit::test]
+    fn moving_the_selection_says_where_to(cx: &mut TestAppContext) {
+        let (palette, said, cx) = query_box(cx);
+        cx.simulate_input("?");
+        palette.update(cx, |palette, cx| {
+            palette.set_commands(
+                vec![
+                    Command::new("one", Target::Task(0)),
+                    Command::new("two", Target::Task(1)),
+                ],
+                cx,
+            );
+            palette.set_preview(vec!["- [ ] two".into()], cx);
+        });
+        said.borrow_mut().clear();
+        cx.simulate_keystrokes("down down up");
+        assert_eq!(
+            *said.borrow(),
+            [
+                PaletteEvent::Moved(Some(Target::Task(1))),
+                PaletteEvent::Moved(Some(Target::Task(0))),
+            ],
+            "nothing at the end, where it doesn't move"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn tab_takes_the_chosen_suggestion(cx: &mut TestAppContext) {
+        let (palette, said, cx) = query_box(cx);
+        let query = |palette: &Entity<CommandPalette<Target>>, cx: &mut VisualTestContext| {
+            palette.read_with(cx, |palette, _| palette.query().to_string())
+        };
+        cx.simulate_input("?is:open d");
+        palette.update(cx, |palette, cx| {
+            palette.set_suggestions(vec!["due:".into(), "done".into()], cx)
+        });
+        assert_eq!(
+            palette
+                .read_with(cx, |palette, _| palette.hint())
+                .as_deref(),
+            Some("tab take  ←→ choose  ctrl-l insert")
+        );
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            query(&palette, cx),
+            "?is:open due:",
+            "a key waits for its value"
+        );
+        palette.update(cx, |palette, cx| {
+            palette.set_suggestions(vec!["due:<fri".into(), "due:>today".into()], cx)
+        });
+        cx.simulate_keystrokes("right right left right tab");
+        assert_eq!(query(&palette, cx), "?is:open due:>today ");
+        assert_eq!(
+            queries(&said).last().map(String::as_str),
+            Some("is:open due:>today ")
+        );
+        cx.simulate_keystrokes("ctrl-l");
+        assert!(said.borrow().contains(&PaletteEvent::Key {
+            action: "query.insert".into(),
+            command: None,
+        }));
+    }
+
+    #[gpui_kit::test]
+    fn finished_words_are_chips_named_by_the_app_and_clicking_one_removes_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (palette, said, cx) = query_box(cx);
+        cx.simulate_input("?is:open \"good first\" due:<fri lun");
+        palette.update(cx, |palette, cx| {
+            assert_eq!(
+                palette.words(),
+                (vec!["is:open", "\"good first\"", "due:<fri"], "lun")
+            );
+            palette.set_chips(vec!["open".into(), "good first".into()], cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("palette-chip-2").is_some(), "three chips");
+        let chip = cx
+            .debug_bounds("palette-chip-1")
+            .expect("a chip for the phrase");
+        cx.simulate_click(chip.center(), Modifiers::none());
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.query().to_string()),
+            "?is:open due:<fri lun"
+        );
+        assert_eq!(
+            queries(&said).last().map(String::as_str),
+            Some("is:open due:<fri lun")
+        );
+        assert!(
+            palette.read_with(cx, |palette, _| palette.chips.is_empty()),
+            "names are the app's to give again"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_palette_can_be_only_a_query_box_opened_on_a_query(cx: &mut TestAppContext) {
+        let (palette, said, cx) = open(cx, |window, cx| {
+            let mut palette =
+                CommandPalette::<Target>::new("query", Vec::new(), window, cx).searched();
+            palette.set_query("+home ", cx);
+            palette
+        });
+        assert!(said.borrow().is_empty(), "the app that set it knows");
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.search().to_string()),
+            "+home "
+        );
+        cx.simulate_input("x");
+        assert_eq!(queries(&said), ["+home x"]);
     }
 }
