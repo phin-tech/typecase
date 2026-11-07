@@ -48,7 +48,7 @@ pub struct AcpAgent {
     pub command: String,
     pub args: Vec<String>,
     /// What it's run with in its environment besides the panel's own.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub env: std::collections::BTreeMap<String, String>,
 }
 
