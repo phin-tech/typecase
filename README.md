@@ -377,6 +377,12 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   the main thread, when it's chosen. An npm agent (Codex, Claude) is installed once into a folder of its own at the
   registry's version and run with `node`, as Zed does; a binary one (OpenCode, Cursor) is the one on the `PATH`, or
   else downloaded, checked against its sha256 and unpacked; a Python one is run by `uvx`.
+- **Model and effort**, chosen from menus under the header, as the agent offers them (an ACP agent says its own, as
+  Codex's 8 models and reasoning efforts), or as Claude Code's and the Pi family's command lines take them
+  (`--model`, `--effort`, `--thinking`). An ACP agent takes a choice as it runs; the others are started again with it,
+  going on with their session. `AgentEvent::Chose` says what was chosen, for the app to keep and give again through
+  `AgentSetup::chosen`. Each ACP agent is also put in its most careful mode (Codex's `read-only`, Cursor's `ask`,
+  Claude's `default`, OpenCode's `plan`), so it asks before doing what the app's tools don't, and is refused.
 - **A conversation for each thing the app names**, such as a pull request or a Note, and one for nothing in
   particular. Each has its own agent, so one answers while you read another; past three, the one used longest ago is
   ended, and resumed when it's next spoken to. A message sent while the agent answers waits its turn.
@@ -395,6 +401,7 @@ let panel = cx.new(|cx| AgentPanel::new(AgentSetup {
     conversations: Some(config.join("conversations")),
     agent: Rc::new(|cx| settings(cx).agent),
     acp: Some(Rc::new(|cx| settings(cx).acp_agent.clone())), // for AgentKind::Acp, or None
+    chosen: Some(Rc::new(|cx, agent| settings(cx).chosen(agent))), // as AgentEvent::Chose said, or None
     wording: Wording::english("Ask about this Note…", "All Notes", "Ask %{agent} about %{topic}.",
         "Ask %{agent} about any Note.", "Answering… ⌘. stops"),
     line_height: 1.75,
@@ -404,7 +411,7 @@ panel.update(cx, |panel, _| panel.look_at(Some("plan.md".into()))); // as the ap
 ```
 
 `AgentEvent::Link` brings back links in an answer to the app's own things (links to the web open by themselves),
-and `AgentEvent::Resized` the width to keep. `stop`, `clear`, `send_in` and `draft` are the panel's Commands and
+`AgentEvent::Resized` the width to keep, and `AgentEvent::Chose` the model and effort. `stop`, `clear`, `send_in` and `draft` are the panel's Commands and
 what the app does with it; the keys and menus are the app's. Running an agent with no UI is `typecase-agent`:
 `AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp` is the ACP client on
 its own), and `transcript` for the files.

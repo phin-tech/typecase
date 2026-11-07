@@ -11,8 +11,12 @@
 //! it takes one, or else before the first message. It asks nothing of the client but permission: the app's own tools
 //! are allowed, and anything else is turned down, since the panel has no way to ask the person. It's told it can't
 //! read or write files or run terminals through the client, so it shouldn't ask to, and is told so if it does.
+//!
+//! What it lets be chosen, its model and effort, is said as [`Heard::Settings`] when the session begins and whenever
+//! it changes, and changed with [`Acp::choose`]. A new session takes what the person chose before ([`Chosen`]) if it's
+//! offered, and the agent's most careful mode ([`settings::CAREFUL`]).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1::{
@@ -28,6 +32,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::settings::{self, Chosen, Setting, SettingKind};
 use crate::{Briefing, Heard};
 
 /// What a request the client sent was, so its answer can be read.
@@ -38,6 +43,10 @@ enum Asked {
     /// Going on with a session, by `session/resume` or, replaying what was said, `session/load`.
     GoOn,
     Prompt,
+    /// Choosing a setting's value: the person's, whose failing is said, or the app's own, as the careful mode.
+    Set {
+        asked: bool,
+    },
 }
 
 /// One agent's conversation over ACP, from `initialize` on. See the [module](self).
@@ -74,8 +83,13 @@ pub struct Acp {
     answering: Option<u64>,
     /// A cancel's been sent, so an error the turn ends with is the cancel's, as Gemini's "aborted" is.
     cancelled: bool,
-    /// The tool calls already said, so one the agent says again, to update it, isn't said twice.
-    tools: HashSet<String>,
+    /// The tool calls already said, by id, with what's known of each: so one the agent says again, to update it, isn't
+    /// said twice, and one it asks permission for by its id alone, as Codex does, is known by what it said before.
+    tools: HashMap<String, Known>,
+    /// What the person chose, for a new session.
+    chosen: Chosen,
+    /// What the agent lets be chosen, as it last said.
+    settings: Vec<Setting>,
 }
 
 impl Acp {
@@ -88,6 +102,7 @@ impl Acp {
         agent: &str,
         resume: Option<String>,
         prompt_given: bool,
+        chosen: Chosen,
     ) -> Acp {
         let server = &briefing.server;
         let env = server
@@ -117,7 +132,9 @@ impl Acp {
             held: VecDeque::new(),
             answering: None,
             cancelled: false,
-            tools: HashSet::new(),
+            tools: HashMap::new(),
+            chosen,
+            settings: vec![],
         }
     }
 
@@ -160,6 +177,18 @@ impl Acp {
         self.session.as_deref()
     }
 
+    /// What the agent lets be chosen, as it last said.
+    pub fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+
+    /// The line that chooses `value` for the agent's setting `id`, once the session's ready. What it then lets be
+    /// chosen comes back as [`Heard::Settings`].
+    pub fn choose(&mut self, id: &str, value: &str) -> Option<String> {
+        let session = self.session.clone()?;
+        Some(self.set(&session, id, value, true))
+    }
+
     /// What `line`, from the agent's stdout, says, with the lines to send back as [`Heard::Answer`]s.
     pub fn hear(&mut self, line: &str) -> Vec<Heard> {
         let Ok(line) = serde_json::from_str::<Value>(line) else {
@@ -169,6 +198,23 @@ impl Acp {
             // A request of the agent's, which is always answered.
             (Some(method), Some(id)) => self.asked_of_us(method, id, &line["params"]),
             (Some("session/update"), None) if !self.replaying => {
+                let update = &line["params"]["update"];
+                match update["sessionUpdate"].as_str() {
+                    Some("config_option_update") => {
+                        self.settings = settings::from_config_options(&update["configOptions"]);
+                        return vec![Heard::Settings(self.settings.clone())];
+                    }
+                    Some("current_mode_update") => {
+                        let mode = update["currentModeId"].as_str().map(str::to_string);
+                        for setting in &mut self.settings {
+                            if setting.kind == SettingKind::Mode && mode.is_some() {
+                                setting.current = mode.clone();
+                            }
+                        }
+                        return vec![Heard::Settings(self.settings.clone())];
+                    }
+                    _ => {}
+                }
                 match parse::<SessionNotification>(&line["params"]) {
                     Some(notification) => self.update(notification.update),
                     None => vec![],
@@ -228,7 +274,8 @@ impl Acp {
                         self.session = Some(session.clone());
                         // Told now, if it was given the briefing as its system prompt.
                         self.briefed = self.takes_system_prompt;
-                        let mut heard = vec![Heard::Session(session)];
+                        let mut heard = vec![Heard::Session(session.clone())];
+                        heard.extend(self.settle(&session, &result["configOptions"], true));
                         heard.extend(self.release());
                         heard
                     }
@@ -246,10 +293,23 @@ impl Acp {
                         self.session = self.resume.clone();
                         // Told when it began.
                         self.briefed = true;
-                        self.release()
+                        let session = self.session.clone().unwrap_or_default();
+                        // Its model and effort are as they were; only its mode is made careful again.
+                        let mut heard = self.settle(&session, &result["configOptions"], false);
+                        heard.extend(self.release());
+                        heard
                     }
                 }
             }
+            Asked::Set { asked } => match error {
+                Some(error) if asked => vec![Heard::Failed(why(error))],
+                Some(_) => vec![],
+                None if result.get("configOptions").is_some() => {
+                    self.settings = settings::from_config_options(&result["configOptions"]);
+                    vec![Heard::Settings(self.settings.clone())]
+                }
+                None => vec![],
+            },
             Asked::Prompt => {
                 self.answering = None;
                 let cancelled = std::mem::take(&mut self.cancelled);
@@ -279,6 +339,49 @@ impl Acp {
         }
     }
 
+    /// Takes what a session that's begun (or, not `new`, been gone on with) lets be chosen, says it, and chooses its
+    /// most careful mode and, if `new`, what the person chose, where they're offered and not chosen already.
+    fn settle(&mut self, session: &str, options: &Value, new: bool) -> Vec<Heard> {
+        self.settings = settings::from_config_options(options);
+        if self.settings.is_empty() {
+            return vec![];
+        }
+        let mut wanted: Vec<(String, String)> = vec![];
+        for setting in &self.settings {
+            let offered = |value: &str| setting.choices.iter().any(|choice| choice.value == value);
+            let want = match setting.kind {
+                SettingKind::Mode => settings::CAREFUL
+                    .iter()
+                    .find(|mode| offered(mode))
+                    .map(|mode| mode.to_string()),
+                kind if new => self
+                    .chosen
+                    .of(kind)
+                    .filter(|value| offered(value))
+                    .map(str::to_string),
+                _ => None,
+            };
+            if let Some(want) = want
+                && setting.current.as_deref() != Some(want.as_str())
+            {
+                wanted.push((setting.id.clone(), want));
+            }
+        }
+        let mut heard = vec![Heard::Settings(self.settings.clone())];
+        for (id, value) in wanted {
+            heard.push(Heard::Answer(self.set(session, &id, &value, false)));
+        }
+        heard
+    }
+
+    fn set(&mut self, session: &str, id: &str, value: &str, asked: bool) -> String {
+        self.request(
+            Asked::Set { asked },
+            "session/set_config_option",
+            &json!({ "sessionId": session, "configId": id, "value": value }),
+        )
+    }
+
     /// What `update` says: more of the reply, or a tool being used, once.
     fn update(&mut self, update: SessionUpdate) -> Vec<Heard> {
         match update {
@@ -287,13 +390,31 @@ impl Acp {
                 _ => vec![],
             },
             SessionUpdate::ToolCall(call) => {
-                if !self.tools.insert(call.tool_call_id.0.to_string()) {
+                let known = Known {
+                    title: Some(call.title.clone()),
+                    name: call.name.clone(),
+                    kind: Some(call.kind),
+                    raw_input: call.raw_input.clone(),
+                };
+                let new = self
+                    .tools
+                    .insert(call.tool_call_id.0.to_string(), known)
+                    .is_none();
+                // The agent's own thinking, as Codex's Guardian Review of a call, isn't a tool it uses.
+                if !new || call.kind == ToolKind::Think {
                     return vec![];
                 }
                 vec![Heard::Tool {
                     name: call.title,
                     input: input(call.raw_input.as_ref()),
                 }]
+            }
+            SessionUpdate::ToolCallUpdate(update) => {
+                self.tools
+                    .entry(update.tool_call_id.0.to_string())
+                    .or_default()
+                    .learn(&update.fields);
+                vec![]
             }
             _ => vec![],
         }
@@ -323,17 +444,18 @@ impl Acp {
         };
         let mut heard = vec![];
         let call = &request.tool_call;
-        if self.tools.insert(call.tool_call_id.0.to_string()) {
+        let call_id = call.tool_call_id.0.to_string();
+        let new = !self.tools.contains_key(&call_id);
+        let known = self.tools.entry(call_id).or_default();
+        known.learn(&call.fields);
+        let known = known.clone();
+        if new {
             heard.push(Heard::Tool {
-                name: call
-                    .fields
-                    .title
-                    .clone()
-                    .unwrap_or_else(|| "tool".to_string()),
-                input: input(call.fields.raw_input.as_ref()),
+                name: known.title.clone().unwrap_or_else(|| "tool".to_string()),
+                input: input(known.raw_input.as_ref()),
             });
         }
-        let kinds = if self.is_the_apps(&call.fields) {
+        let kinds = if self.is_the_apps(&known) {
             [
                 PermissionOptionKind::AllowOnce,
                 PermissionOptionKind::AllowAlways,
@@ -364,24 +486,27 @@ impl Acp {
 
     /// Whether a tool is one of the app's MCP server's, by how each agent names an MCP tool in its title:
     /// `mcp__app__tool` (Claude Code; oh-my-pi's `mcp__app_tool`), `mcp.app.tool` (Codex), `app-tool: tool`
-    /// (Cursor), `tool (app MCP Server)` (Gemini CLI), or by the `server` its input names (Codex). Only the title and
+    /// (Cursor), `tool (app MCP Server)` (Gemini CLI), or by the `server` and `tool` its input names (Codex). Only the title and
     /// that are read, never what the tool's given, which the agent may have been talked into; and a tool that runs a
     /// command or changes files is never the app's, whatever it's called.
-    fn is_the_apps(&self, tool: &ToolCallUpdateFields) -> bool {
+    fn is_the_apps(&self, tool: &Known) -> bool {
         let server = self.server_name.as_str();
+        // Codex says an MCP call's server and tool as its input, which a command's never has, and calls it `execute`.
+        let input = tool.raw_input.as_ref();
+        if input
+            .and_then(|input| input.get("server"))
+            .and_then(Value::as_str)
+            == Some(server)
+            && input
+                .is_some_and(|input| input.get("tool").is_some() && input.get("command").is_none())
+        {
+            return true;
+        }
         if matches!(
             tool.kind,
             Some(ToolKind::Execute | ToolKind::Edit | ToolKind::Delete | ToolKind::Move)
         ) {
             return false;
-        }
-        let names = tool
-            .raw_input
-            .as_ref()
-            .and_then(|input| input.get("server"))
-            .and_then(Value::as_str);
-        if names == Some(server) {
-            return true;
         }
         [tool.title.as_deref(), tool.name.as_deref()]
             .into_iter()
@@ -494,6 +619,33 @@ impl Acp {
     }
 }
 
+/// What's known of a tool call, from what the agent said of it, in its `tool_call`, its updates, and its asking.
+#[derive(Debug, Clone, Default)]
+struct Known {
+    title: Option<String>,
+    name: Option<String>,
+    kind: Option<ToolKind>,
+    raw_input: Option<Value>,
+}
+
+impl Known {
+    /// What `fields` add: a field they don't give is left as it was.
+    fn learn(&mut self, fields: &ToolCallUpdateFields) {
+        if fields.title.is_some() {
+            self.title = fields.title.clone();
+        }
+        if fields.name.is_some() {
+            self.name = fields.name.clone();
+        }
+        if fields.kind.is_some() {
+            self.kind = fields.kind;
+        }
+        if fields.raw_input.is_some() {
+            self.raw_input = fields.raw_input.clone();
+        }
+    }
+}
+
 /// What a `session/update` says, read without a session: more of the reply, or a tool being used, by the title the
 /// agent gives it.
 pub fn update(update: &Value) -> Vec<Heard> {
@@ -547,6 +699,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::Acp;
+    use crate::Chosen;
     use crate::{Briefing, Heard, Server};
 
     fn briefing() -> Briefing {
@@ -580,7 +733,14 @@ mod tests {
 
     #[test]
     fn a_new_conversation_is_set_up_and_what_was_said_meanwhile_sent_with_the_briefing() {
-        let mut acp = Acp::new("/tmp/work", &briefing(), "ACP agent", None, false);
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "ACP agent",
+            None,
+            false,
+            Chosen::default(),
+        );
         let open = sent(&acp.open());
         assert_eq!(open["method"], "initialize");
         assert_eq!(open["params"]["protocolVersion"], 1);
@@ -627,7 +787,14 @@ mod tests {
 
     #[test]
     fn a_briefing_given_on_the_command_line_isnt_said_again() {
-        let mut acp = Acp::new("/tmp/work", &briefing(), "oh-my-pi", None, true);
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "oh-my-pi",
+            None,
+            true,
+            Chosen::default(),
+        );
         acp.open();
         acp.hear(INITIALIZED);
         let heard = acp.hear(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#);
@@ -647,6 +814,7 @@ mod tests {
             "oh-my-pi",
             Some("s0".into()),
             false,
+            Chosen::default(),
         );
         acp.open();
         let resume = &answers(&acp.hear(INITIALIZED))[0];
@@ -661,7 +829,14 @@ mod tests {
             "told before"
         );
 
-        let mut acp = Acp::new("/tmp/work", &briefing(), "x", Some("s0".into()), false);
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "x",
+            Some("s0".into()),
+            false,
+            Chosen::default(),
+        );
         acp.open();
         let loads = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}"#;
         assert_eq!(answers(&acp.hear(loads))[0]["method"], "session/load");
@@ -674,7 +849,14 @@ mod tests {
 
     #[test]
     fn a_session_that_cant_be_gone_on_with_is_begun_again() {
-        let mut acp = Acp::new("/tmp/work", &briefing(), "x", Some("gone".into()), false);
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "x",
+            Some("gone".into()),
+            false,
+            Chosen::default(),
+        );
         acp.open();
         acp.hear(INITIALIZED);
         let again = answers(&acp.hear(
@@ -685,7 +867,7 @@ mod tests {
 
     #[test]
     fn the_reply_and_tools_are_heard_then_the_end_of_the_turn() {
-        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, true);
+        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, true, Chosen::default());
         acp.open();
         acp.hear(INITIALIZED);
         acp.hear(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#);
@@ -716,7 +898,7 @@ mod tests {
 
     #[test]
     fn stopping_cancels_the_turn_and_a_failure_says_why() {
-        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, true);
+        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, true, Chosen::default());
         acp.open();
         acp.hear(INITIALIZED);
         acp.hear(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#);
@@ -740,7 +922,7 @@ mod tests {
 
     #[test]
     fn the_apps_tools_are_allowed_and_anything_else_refused() {
-        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, true);
+        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, true, Chosen::default());
         let options = r#"[{"optionId":"a1","name":"Allow once","kind":"allow_once"},{"optionId":"r1","name":"Reject","kind":"reject_once"}]"#;
         let ask = |tool: &str| {
             format!(
@@ -784,6 +966,8 @@ mod tests {
             r#"{"toolCallId":"c2","title":"redpen-note: note","kind":"other"}"#,
             r#"{"toolCallId":"c3","title":"mcp.redpen.note"}"#,
             r#"{"toolCallId":"c4","title":"Run it","rawInput":{"server":"redpen","tool":"note"}}"#,
+            // As Codex asks in its read-only mode.
+            r#"{"toolCallId":"c9","title":"mcp.redpen.note","kind":"execute","rawInput":{"server":"redpen","tool":"note","arguments":{}}}"#,
         ] {
             assert_eq!(chosen(&mut acp, tool), "a1", "{tool}");
         }
@@ -792,6 +976,7 @@ mod tests {
             r#"{"toolCallId":"c5","title":"Run","rawInput":{"command":"echo mcp__redpen__x; rm -rf ~"}}"#,
             r#"{"toolCallId":"c6","title":"mcp__redpen__x","kind":"execute"}"#,
             r#"{"toolCallId":"c7","title":"Edit","kind":"edit","rawInput":{"server":"redpen"}}"#,
+            r#"{"toolCallId":"c8","title":"Run","kind":"execute","rawInput":{"server":"redpen","tool":"x","command":"rm -rf ~"}}"#,
         ] {
             assert_eq!(chosen(&mut acp, tool), "r1", "{tool}");
         }
@@ -803,7 +988,14 @@ mod tests {
 
     /// An `Acp` with its session `s1` ready, after `initialized`.
     fn ready(initialized: &str, prompt_given: bool) -> Acp {
-        let mut acp = Acp::new("/tmp/work", &briefing(), "Gemini", None, prompt_given);
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "Gemini",
+            None,
+            prompt_given,
+            Chosen::default(),
+        );
         acp.open();
         acp.hear(initialized);
         acp.hear(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#);
@@ -813,7 +1005,14 @@ mod tests {
     #[test]
     fn an_agent_that_takes_a_system_prompt_is_given_the_briefing_as_one() {
         let takes = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"systemPrompt":{}}}}}"#;
-        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, false);
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "x",
+            None,
+            false,
+            Chosen::default(),
+        );
         acp.open();
         let new = &answers(&acp.hear(takes))[0];
         assert_eq!(
@@ -832,7 +1031,14 @@ mod tests {
     #[test]
     fn an_agent_that_needs_signing_in_says_how() {
         let with_methods = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"type":"terminal","id":"login","name":"Log in","args":["--login"]},{"id":"key","name":"API key","description":"Set GEMINI_API_KEY"}]}}"#;
-        let mut acp = Acp::new("/tmp/work", &briefing(), "Gemini", None, true);
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "Gemini",
+            None,
+            true,
+            Chosen::default(),
+        );
         acp.open();
         acp.hear(with_methods);
         let heard = acp.hear(
@@ -848,7 +1054,14 @@ mod tests {
 
     #[test]
     fn an_agent_too_old_for_the_protocol_says_so() {
-        let mut acp = Acp::new("/tmp/work", &briefing(), "Old", None, true);
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "Old",
+            None,
+            true,
+            Chosen::default(),
+        );
         acp.open();
         assert_eq!(
             acp.hear(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":0}}"#),
@@ -904,5 +1117,149 @@ mod tests {
             }
         );
         assert_eq!(answers(&heard)[0]["result"]["outcome"]["optionId"], "r");
+    }
+
+    /// Codex's options when its session begins, cut down.
+    const CODEX: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","configOptions":[
+        {"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"agent","options":[{"value":"read-only","name":"Read-only"},{"value":"agent","name":"Agent"}]},
+        {"id":"model","name":"Model","category":"model","type":"select","currentValue":"gpt-6-astra","options":[{"value":"gpt-6-astra","name":"6 Astra"},{"value":"gpt-6.1-sol","name":"6.1 Sol"}]},
+        {"id":"reasoning_effort","name":"Reasoning effort","category":"thought_level","type":"select","currentValue":"medium","options":[{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}}"#;
+
+    fn sets(heard: &[Heard]) -> Vec<(String, String)> {
+        answers(heard)
+            .iter()
+            .filter(|line| line["method"] == "session/set_config_option")
+            .map(|line| {
+                (
+                    line["params"]["configId"].as_str().unwrap().to_string(),
+                    line["params"]["value"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_session_is_made_careful_and_given_what_was_chosen_if_its_offered() {
+        let chosen = Chosen {
+            model: Some("gpt-6.1-sol".into()),
+            effort: Some("ludicrous".into()),
+        };
+        let mut acp = Acp::new("/tmp/work", &briefing(), "Codex", None, true, chosen);
+        acp.open();
+        acp.hear(INITIALIZED);
+        let heard = acp.hear(CODEX);
+        let Some(Heard::Settings(settings)) = heard
+            .iter()
+            .find(|heard| matches!(heard, Heard::Settings(_)))
+        else {
+            panic!("its settings are said");
+        };
+        assert_eq!(settings.len(), 3);
+        assert_eq!(
+            sets(&heard),
+            [
+                ("mode".to_string(), "read-only".to_string()),
+                ("model".to_string(), "gpt-6.1-sol".to_string())
+            ],
+            "an effort it doesn't offer isn't asked for"
+        );
+        let answer = acp.hear(r#"{"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"read-only","options":[{"value":"read-only","name":"Read-only"}]}]}}"#);
+        assert!(
+            matches!(&answer[..], [Heard::Settings(settings)] if settings[0].current.as_deref() == Some("read-only"))
+        );
+    }
+
+    #[test]
+    fn a_session_gone_on_with_keeps_its_choices_but_is_made_careful_again() {
+        let chosen = Chosen {
+            model: Some("gpt-6.1-sol".into()),
+            effort: None,
+        };
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "Codex",
+            Some("s1".into()),
+            true,
+            chosen,
+        );
+        acp.open();
+        acp.hear(INITIALIZED);
+        let resumed = CODEX.replace(r#""sessionId":"s1","#, "");
+        assert_eq!(
+            sets(&acp.hear(&resumed)),
+            [("mode".to_string(), "read-only".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_choice_made_as_it_runs_is_sent_and_one_it_refuses_says_why() {
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "Codex",
+            None,
+            true,
+            Chosen::default(),
+        );
+        assert_eq!(acp.choose("model", "gpt-6.1-sol"), None, "no session yet");
+        acp.open();
+        acp.hear(INITIALIZED);
+        acp.hear(CODEX);
+        let line = sent(&acp.choose("reasoning_effort", "high").unwrap());
+        assert_eq!(
+            line["params"],
+            json!({ "sessionId": "s1", "configId": "reasoning_effort", "value": "high" })
+        );
+        let id = line["id"].clone();
+        assert_eq!(
+            acp.hear(&format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"Invalid params"}}}}"#)),
+            [Heard::Failed("Invalid params".into())]
+        );
+    }
+
+    #[test]
+    fn a_change_the_agent_makes_itself_is_said() {
+        let mut acp = ready(INITIALIZED, true);
+        let update = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"b","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]}]}}}"#;
+        assert!(
+            matches!(&acp.hear(update)[..], [Heard::Settings(settings)] if settings[0].current.as_deref() == Some("b"))
+        );
+        assert_eq!(acp.settings().len(), 1);
+    }
+
+    #[test]
+    fn a_permission_asked_by_the_tools_id_alone_is_judged_by_what_was_said_of_it() {
+        let mut acp = ready(INITIALIZED, true);
+        // As Codex says an MCP call, then asks for it in its read-only mode.
+        acp.hear(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"exec-1","kind":"execute","title":"mcp.redpen.note","status":"in_progress","rawInput":{"server":"redpen","tool":"note","arguments":{}}}}}"#);
+        let options = r#"[{"optionId":"allow_once","name":"Allow","kind":"allow_once"},{"optionId":"cancel","name":"Cancel","kind":"reject_once"}]"#;
+        let ask = |call: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{{"toolCallId":"{call}","kind":"execute","status":"pending"}},"options":{options}}}}}"#
+            )
+        };
+        let heard = acp.hear(&ask("exec-1"));
+        assert_eq!(heard.len(), 1, "already said");
+        assert_eq!(
+            answers(&heard)[0]["result"]["outcome"]["optionId"],
+            "allow_once"
+        );
+        acp.hear(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"exec-2","kind":"execute","title":"Run ls","rawInput":{"command":"ls"}}}}"#);
+        assert_eq!(
+            answers(&acp.hear(&ask("exec-2")))[0]["result"]["outcome"]["optionId"],
+            "cancel"
+        );
+        assert_eq!(
+            answers(&acp.hear(&ask("never-said")))[0]["result"]["outcome"]["optionId"],
+            "cancel"
+        );
+    }
+
+    #[test]
+    fn the_agents_own_thinking_isnt_shown_as_a_tool() {
+        let mut acp = ready(INITIALIZED, true);
+        let review = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"guardian:1","kind":"think","title":"Guardian Review","status":"in_progress"}}}"#;
+        assert!(acp.hear(review).is_empty());
     }
 }

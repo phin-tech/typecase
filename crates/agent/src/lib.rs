@@ -17,7 +17,10 @@
 pub mod acp;
 pub mod path;
 pub mod registry;
+pub mod settings;
 pub mod transcript;
+
+pub use settings::{Choice, Chosen, Setting, SettingKind};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -168,8 +171,27 @@ impl AgentKind {
     /// `mcp` says a Pi or Pi in Go has MCP built in (`path::has_builtin_mcp`), and is given the app's server by
     /// [`AgentKind::project_mcp`]'s file; without it, it has its shell. An ACP agent is given its session once it's
     /// started, and another ACP agent's arguments are its [`AcpAgent`]'s, so it has none here.
-    pub fn arguments(self, briefing: &Briefing, session: &Session, mcp: bool) -> Vec<String> {
+    pub fn arguments(
+        self,
+        briefing: &Briefing,
+        session: &Session,
+        mcp: bool,
+        chosen: &Chosen,
+    ) -> Vec<String> {
         let mut arguments = self.headless(briefing, mcp);
+        // An ACP agent's are chosen over ACP, once it's started.
+        let (model, effort) = match self {
+            AgentKind::Claude => ("--model", "--effort"),
+            AgentKind::Pi | AgentKind::Pig => ("--model", "--thinking"),
+            AgentKind::Omp | AgentKind::Acp => ("", ""),
+        };
+        if !model.is_empty() {
+            for (flag, value) in [(model, &chosen.model), (effort, &chosen.effort)] {
+                if let Some(value) = value {
+                    arguments.extend([flag.to_string(), value.clone()]);
+                }
+            }
+        }
         match self {
             AgentKind::Claude if session.begun => {
                 arguments.extend(["--resume".to_string(), session.id.clone()]);
@@ -344,13 +366,21 @@ impl Talk {
         agent: &str,
         session: &Session,
         cwd: &str,
+        chosen: &Chosen,
     ) -> (Talk, Vec<String>) {
         if !kind.speaks_acp() {
             return (Talk::Lines(kind), vec![]);
         }
         let resume = session.begun.then(|| session.id.clone());
         // oh-my-pi is given the briefing on its command line.
-        let mut acp = acp::Acp::new(cwd, briefing, agent, resume, kind == AgentKind::Omp);
+        let mut acp = acp::Acp::new(
+            cwd,
+            briefing,
+            agent,
+            resume,
+            kind == AgentKind::Omp,
+            chosen.clone(),
+        );
         let open = acp.open();
         (Talk::Acp(Box::new(acp)), vec![open])
     }
@@ -368,6 +398,15 @@ impl Talk {
         match self {
             Talk::Lines(kind) => kind.stop(),
             Talk::Acp(acp) => acp.stop(),
+        }
+    }
+
+    /// The line that chooses `value` for the agent's setting `id`, for an ACP agent, which chooses as it runs. Claude
+    /// Code and the Pi family take theirs on their command lines, so they're started again instead, and have none.
+    pub fn choose(&mut self, id: &str, value: &str) -> Option<String> {
+        match self {
+            Talk::Lines(_) => None,
+            Talk::Acp(acp) => acp.choose(id, value),
         }
     }
 
@@ -395,6 +434,8 @@ pub enum Heard {
     Answer(String),
     /// An ACP agent named the conversation's session, to go on with when it's next started.
     Session(String),
+    /// What an ACP agent lets be chosen, as it says when its session begins and whenever it changes.
+    Settings(Vec<Setting>),
 }
 
 fn text(value: &Value) -> Option<&str> {
@@ -523,7 +564,7 @@ pub fn about(message: &str, looking_at: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentKind, Briefing, Heard, Server, Session, about};
+    use super::{AgentKind, Briefing, Chosen, Heard, Server, Session, about};
 
     fn heard(kind: AgentKind, lines: &str) -> Vec<Heard> {
         lines.lines().flat_map(|line| kind.hear(line)).collect()
@@ -612,10 +653,18 @@ mod tests {
             "oh-my-pi",
             &Session::new(),
             "/tmp/w",
+            &Chosen::default(),
         );
         assert!(open[0].contains(r#""method":"initialize""#));
         assert!(talk.say("Hi").is_empty(), "held until the session's ready");
-        let (mut talk, open) = Talk::new(AgentKind::Pi, &briefing, "Pi", &Session::new(), "/tmp/w");
+        let (mut talk, open) = Talk::new(
+            AgentKind::Pi,
+            &briefing,
+            "Pi",
+            &Session::new(),
+            "/tmp/w",
+            &Chosen::default(),
+        );
         assert!(open.is_empty());
         assert_eq!(talk.say("Hi"), [AgentKind::Pi.say("Hi")]);
     }
@@ -712,7 +761,7 @@ mod tests {
                 format!(
                     "{} {}",
                     kind.program(),
-                    kind.arguments(&briefing("Be brief."), &session, false)
+                    kind.arguments(&briefing("Be brief."), &session, false, &Chosen::default())
                         .join(" ")
                 )
             })
@@ -741,7 +790,8 @@ mod tests {
             (AgentKind::Pig, ".pig/mcp.json"),
         ] {
             assert_eq!(
-                kind.arguments(&briefing, &session, true).join(" "),
+                kind.arguments(&briefing, &session, true, &Chosen::default())
+                    .join(" "),
                 "--mode rpc --approve --tools mcp__red_pen__* --append-system-prompt Be brief. --session-id S",
                 "{kind:?}"
             );
@@ -766,7 +816,7 @@ mod tests {
         briefing.server.agent_variable = None;
         briefing.server.args = vec![];
         let session = Session::new();
-        let arguments = AgentKind::Claude.arguments(&briefing, &session, false);
+        let arguments = AgentKind::Claude.arguments(&briefing, &session, false, &Chosen::default());
         let config = &arguments[arguments.iter().position(|a| a == "--mcp-config").unwrap() + 1];
         assert_eq!(
             config,
@@ -783,7 +833,7 @@ mod tests {
             begun: true,
         };
         let tail = |kind: AgentKind| {
-            let arguments = kind.arguments(&briefing, &session, false);
+            let arguments = kind.arguments(&briefing, &session, false, &Chosen::default());
             arguments[arguments.len() - 2..].join(" ")
         };
         assert_eq!(tail(AgentKind::Claude), "--resume S");

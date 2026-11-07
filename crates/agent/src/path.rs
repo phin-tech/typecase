@@ -72,6 +72,36 @@ pub fn has_builtin_mcp(program: &Path, path: &str) -> bool {
     has
 }
 
+/// The models Pi or Pi in Go lists (`--list-models`), as `provider/model`, for choosing one. Asked once a run for each
+/// program; none if it lists none, or can't.
+pub fn models(program: &Path, path: &str) -> Vec<String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static LISTED: OnceLock<Mutex<HashMap<PathBuf, Vec<String>>>> = OnceLock::new();
+    let listed = LISTED.get_or_init(Default::default);
+    if let Some(known) = listed
+        .lock()
+        .ok()
+        .and_then(|listed| listed.get(program).cloned())
+    {
+        return known;
+    }
+    let models = Command::new(program)
+        .arg("--list-models")
+        .env("PATH", path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| crate::settings::parse_models(&String::from_utf8_lossy(&output.stdout)))
+        .unwrap_or_default();
+    if let Ok(mut listed) = listed.lock() {
+        listed.insert(program.to_path_buf(), models.clone());
+    }
+    models
+}
+
 /// Puts `name` in `folder/bin`, a link to `binary`, so the agent's shell runs the app by that name. Made again if
 /// the app has moved.
 pub fn link_command(folder: &Path, name: &str, binary: &Path) -> io::Result<()> {
