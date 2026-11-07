@@ -27,9 +27,9 @@ use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use typecase_agent::transcript::{self, Entry};
-use typecase_agent::{Heard, Session, about, path};
+use typecase_agent::{Heard, Session, Talk, about, path};
 
-pub use typecase_agent::{AgentKind, Briefing, Server};
+pub use typecase_agent::{AcpAgent, AgentKind, Briefing, Server};
 
 /// The most agents left running at once. Past it, the one used longest ago that isn't answering is ended; its
 /// conversation resumes when it's next spoken to, where the agent can resume one.
@@ -41,6 +41,9 @@ const RECAP: usize = 20;
 /// The narrowest the panel can be dragged to, and the least it leaves the rest of the window.
 const NARROWEST: f32 = 260.;
 const LEAVES: f32 = 320.;
+
+/// Which ACP agent the app's settings name, if any.
+pub type ChooseAcp = Rc<dyn Fn(&App) -> Option<AcpAgent>>;
 
 /// How an app sets up its Agent panel.
 pub struct AgentSetup {
@@ -54,6 +57,9 @@ pub struct AgentSetup {
     pub conversations: Option<PathBuf>,
     /// Which agent the app's settings choose, asked as each message is sent, so a change reaches the next one.
     pub agent: Rc<dyn Fn(&App) -> AgentKind>,
+    /// The ACP agent the app's settings name, for [`AgentKind::Acp`], asked as the agent is; none for an app that
+    /// offers none.
+    pub acp: Option<ChooseAcp>,
     pub wording: Wording,
     /// The line height answers are read at, as a multiple of the text size.
     pub line_height: f32,
@@ -130,6 +136,9 @@ enum Said {
 /// An agent's process, while it runs. Dropping it ends the agent.
 struct Running {
     kind: AgentKind,
+    /// What it's called, an ACP agent by its own name.
+    label: String,
+    talk: Talk,
     /// Which start of the agent this is, so the end of one that's been replaced isn't taken for the new one's.
     start: u64,
     child: Child,
@@ -303,15 +312,20 @@ impl AgentPanel {
                 );
             }
         }
-        let line = kind.say(&about(&message, topic.as_deref()));
         let stopped = self.setup.wording.say("The agent stopped listening", &[]);
         let thread = self.thread(&topic);
-        if let Err(error) = write(thread, &line) {
-            thread.running = None;
-            thread
-                .said
-                .push(Said::Failed(format!("{stopped}: {error}")));
-            return;
+        let lines = match &mut thread.running {
+            Some(running) => running.talk.say(&about(&message, topic.as_deref())),
+            None => vec![],
+        };
+        for line in lines {
+            if let Err(error) = write(thread, &line) {
+                thread.running = None;
+                thread
+                    .said
+                    .push(Said::Failed(format!("{stopped}: {error}")));
+                return;
+            }
         }
         thread.busy = true;
     }
@@ -322,6 +336,20 @@ impl AgentPanel {
         self.threads
             .entry(topic.clone())
             .or_insert_with(|| load(file))
+    }
+
+    /// The ACP agent the app's settings name, if `kind` is one.
+    fn acp_agent(&self, kind: AgentKind, cx: &App) -> Option<AcpAgent> {
+        if kind != AgentKind::Acp {
+            return None;
+        }
+        self.setup.acp.as_ref().and_then(|acp| acp(cx))
+    }
+
+    /// What `kind` is called: an ACP agent by the name it's given.
+    fn label(&self, kind: AgentKind, cx: &App) -> String {
+        self.acp_agent(kind, cx)
+            .map_or_else(|| kind.label().to_string(), |acp| acp.label)
     }
 
     /// Where `topic`'s conversation is kept, if conversations are.
@@ -389,8 +417,8 @@ impl AgentPanel {
         }
         match thread
             .running
-            .as_ref()
-            .and_then(|running| running.kind.stop())
+            .as_mut()
+            .and_then(|running| running.talk.stop())
         {
             Some(line) => {
                 let _ = write(thread, &line);
@@ -436,21 +464,48 @@ impl AgentPanel {
                 .map_err(|error| format!("{}: {error}", folder.display()))?;
         }
         let search = path::search_path(&folder.join("bin"));
-        let program = path::find(kind.program(), &search).ok_or_else(|| {
+        let acp = self.acp_agent(kind, cx);
+        let (name, label) = match &acp {
+            Some(acp) => (acp.command.clone(), acp.label.clone()),
+            None if kind == AgentKind::Acp => {
+                return Err(self
+                    .setup
+                    .wording
+                    .say("Choose the ACP agent to run in Settings", &[]));
+            }
+            None => (kind.program().to_string(), kind.label().to_string()),
+        };
+        let program = path::find(&name, &search).ok_or_else(|| {
             self.setup.wording.say(
                 "%{program} isn't installed, or isn't on your shell's PATH",
-                &[("program", kind.program())],
+                &[("program", &name)],
             )
         })?;
+        // ACP asks for where the agent works as an absolute path.
+        let cwd = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
         let briefing = self.setup.briefing.clone();
+        // Pi and Pi in Go with MCP built in are given the app's server in a project file of the folder's, made each start
+        // so it names the app as it is now.
+        let mcp = matches!(kind, AgentKind::Pi | AgentKind::Pig)
+            && path::has_builtin_mcp(&program, &search);
+        if mcp && let Some((file, config)) = kind.project_mcp(&briefing, &label) {
+            let file = folder.join(file);
+            file.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&file, config))
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+        }
         let file = self.file(topic);
         self.clock += 1;
         let start = self.clock;
         let thread = self.thread(topic);
-        // A session is the agent's own, so a conversation that changes agent starts a new one.
+        // A session is the agent's own, so a conversation that changes agent starts a new one. An ACP agent names its
+        // own, which is kept when it does.
         if thread.session.as_ref().is_none_or(|(had, _)| *had != kind) {
             let session = Session::new();
-            if let Some(file) = &file {
+            if let Some(file) = &file
+                && kind.takes_session_id()
+            {
                 let _ = transcript::append(
                     file,
                     &[Entry::Session {
@@ -464,9 +519,14 @@ impl AgentPanel {
         let Some((_, session)) = &mut thread.session else {
             unreachable!("made above");
         };
+        let arguments = match &acp {
+            Some(acp) => acp.args.clone(),
+            None => kind.arguments(&briefing, session, mcp),
+        };
+        let (talk, opening) = Talk::new(kind, &briefing, &label, session, &cwd.to_string_lossy());
         let mut command = Command::new(&program);
         command
-            .args(kind.arguments(&briefing, session))
+            .args(arguments)
             .current_dir(&folder)
             .env("PATH", &search)
             .stdin(Stdio::piped())
@@ -474,7 +534,7 @@ impl AgentPanel {
             .stderr(Stdio::piped());
         // So what it writes through the app's command says who wrote it, as the MCP server's does.
         if let Some(variable) = &briefing.server.agent_variable {
-            command.env(variable, kind.label());
+            command.env(variable, &label);
         }
         let mut child = command
             .spawn()
@@ -505,10 +565,15 @@ impl AgentPanel {
         });
         thread.running = Some(Running {
             kind,
+            label,
+            talk,
             start,
             child,
             stdin,
         });
+        for line in opening {
+            write(thread, &line).map_err(|error| format!("{}: {error}", program.display()))?;
+        }
 
         let (lines, mut heard) = unbounded::<String>();
         std::thread::spawn(move || {
@@ -542,6 +607,7 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) {
         let showing = *topic == self.looking_at;
+        let file = self.file(topic);
         let Some(thread) = self.threads.get_mut(topic) else {
             return;
         };
@@ -553,7 +619,11 @@ impl AgentPanel {
         {
             return;
         }
-        for heard in kind.hear(line) {
+        let heard = match &mut thread.running {
+            Some(running) => running.talk.hear(line),
+            None => vec![],
+        };
+        for heard in heard {
             match heard {
                 Heard::Text(text) => match thread.said.last_mut() {
                     Some(Said::Agent(reply)) => reply.push_str(&text),
@@ -567,6 +637,18 @@ impl AgentPanel {
                 }
                 Heard::Answer(line) => {
                     let _ = write(thread, &line);
+                }
+                Heard::Session(id) => {
+                    if let Some(file) = &file {
+                        let _ = transcript::append(
+                            file,
+                            &[Entry::Session {
+                                agent: kind,
+                                id: id.clone(),
+                            }],
+                        );
+                    }
+                    thread.session = Some((kind, Session { id, begun: true }));
                 }
             }
         }
@@ -596,7 +678,7 @@ impl AgentPanel {
             .lock()
             .map(|text| text.trim().to_string())
             .unwrap_or_default();
-        let mut why = wording.say("%{agent} stopped.", &[("agent", running.kind.label())]);
+        let mut why = wording.say("%{agent} stopped.", &[("agent", &running.label)]);
         if !complaint.is_empty() {
             why.push_str(&format!("\n\n```\n{complaint}\n```"));
         }
@@ -644,6 +726,7 @@ impl Render for AgentPanel {
         let panel = cx.entity().downgrade();
         let theme = cx.theme();
         let kind = (self.setup.agent)(cx);
+        let label = self.label(kind, cx);
         let wording = &self.setup.wording;
         let reading = relative(self.setup.line_height);
         let topic = self.looking_at.clone();
@@ -715,11 +798,10 @@ impl Render for AgentPanel {
                 .text_sm()
                 .text_color(theme.muted_foreground)
                 .child(match &topic {
-                    Some(topic) => fill(
-                        &wording.empty_topic,
-                        &[("agent", kind.label()), ("topic", topic)],
-                    ),
-                    None => fill(&wording.empty_general, &[("agent", kind.label())]),
+                    Some(topic) => {
+                        fill(&wording.empty_topic, &[("agent", &label), ("topic", topic)])
+                    }
+                    None => fill(&wording.empty_general, &[("agent", &label)]),
                 })
         });
         let title = topic.clone().unwrap_or_else(|| wording.general.clone());
@@ -775,7 +857,7 @@ impl Render for AgentPanel {
                                     .text_color(theme.foreground)
                                     .child(title),
                             )
-                            .child(kind.label()),
+                            .child(label),
                     )
                     .when(busy, |header| header.child(answering))
                     .when(!busy && answering_elsewhere > 0, |header| {

@@ -1,6 +1,6 @@
 [package]
 name = "typecase-agent"
-description = "Running a coding agent of your own headless (Claude Code, Pi, oh-my-pi or Pi in Go), kept to an app's own tools, and keeping its conversations, with no UI dependency."
+description = "Running a coding agent of your own headless (Claude Code, Pi, oh-my-pi, Pi in Go or any ACP agent), kept to an app's own tools, and keeping its conversations, with no UI dependency."
 version.workspace = true
 edition.workspace = true
 publish = false

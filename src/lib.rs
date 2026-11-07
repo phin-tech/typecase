@@ -1,8 +1,8 @@
 //! Parts for Phin Tech's GPUI apps, on gpui-kit, shared so each needn't grow its own.
 //!
-//! - [`agent`]: a panel to talk to your own coding agent in, Claude Code or the Pi family, kept to the app's tools,
-//!   with a conversation for each thing the app names. Running the agent is `typecase-agent`, which has no UI
-//!   dependency.
+//! - [`agent`]: a panel to talk to your own coding agent in, Claude Code, the Pi family or any ACP agent, kept to the
+//!   app's tools, with a conversation for each thing the app names. Running the agent is `typecase-agent`, which has
+//!   no UI dependency.
 //! - [`date_prompt`]: a calendar with a line to type a date into, as `fri 3pm` or `+2w`. Reading what's typed is
 //!   `typecase-dates`, which has no UI dependency.
 //! - [`filter_bar`]: a search box whose filters are pills, with suggestions as you type and a `+ Filter` menu.
