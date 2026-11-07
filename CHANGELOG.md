@@ -3,6 +3,15 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- **An overlay for the parts that hold the keyboard.** `overlay(palette).on_dismiss(…)` puts the palette, or the help
+  sheet, a prompt or the quick-add line, over the window near the top (`.top(offset)`, `.center()`), on gpui-kit's
+  `Dialog`. A click outside the card dismisses it; Return and Escape stay the card's, so Return runs a command rather
+  than closing the dialog.
+
 ## 0.14.0 — 2026-11-07
 
 ### Added
