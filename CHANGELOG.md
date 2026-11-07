@@ -3,6 +3,16 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- **Welcome.** `welcome::open_window(title, steps, cx)` opens a few steps shown at a first launch, from Red Pen's,
+  made general, on gpui-kit's `Stepper` and `Carousel`: click a step, use ← and → or swipe, or Back and Next, with
+  Done at the last saying `WelcomeEvent::Done`. `KeyList` lists the keys worth knowing first as gpui-kit's `Kbd`s,
+  looked up in the keymap by action or written out. `WelcomeFrame` goes in an app's own view for one that handles
+  its actions there.
+
 ## 0.14.1 — 2026-11-07
 
 ### Added
