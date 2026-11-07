@@ -25,12 +25,13 @@ use std::time::SystemTime;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use typecase_agent::transcript::{self, Entry};
@@ -221,6 +222,8 @@ pub struct AgentPanel {
     chosen: HashMap<AgentKind, Chosen>,
     /// The models Pi and Pi in Go list, once they've been started.
     models: HashMap<AgentKind, Vec<String>>,
+    /// Whether Pi and Pi in Go, once started, have MCP built in, which says how they reach the app's tools.
+    builtin_mcp: HashMap<AgentKind, bool>,
     _input: Subscription,
 }
 
@@ -256,6 +259,7 @@ impl AgentPanel {
             scroll: ScrollHandle::new(),
             chosen: HashMap::new(),
             models: HashMap::new(),
+            builtin_mcp: HashMap::new(),
             _input: typed,
         }
     }
@@ -483,6 +487,36 @@ impl AgentPanel {
             })
     }
 
+    /// What the header's info icon says: how `kind`, called `label`, reaches the app's tools.
+    fn connection_said(&self, kind: AgentKind, label: &str) -> String {
+        let server = &self.setup.briefing.server.name;
+        let command = self
+            .setup
+            .command
+            .as_ref()
+            .map_or("", |(name, _)| name.as_str());
+        let values = [("agent", label), ("server", server), ("command", command)];
+        let wording = &self.setup.wording;
+        match reaches(kind, self.builtin_mcp.get(&kind).copied()) {
+            Reaches::Mcp => wording.say(
+                "%{agent} reaches the tools through the app's MCP server, %{server}.",
+                &values,
+            ),
+            Reaches::Command => wording.say(
+                "This %{agent} has no MCP built in, so it reaches the tools by running the app's command, %{command}, the only one it may run.",
+                &values,
+            ),
+            Reaches::Either => wording.say(
+                "%{agent} reaches the tools through the app's MCP server, %{server}, if it has MCP built in, or else by running the app's command, %{command}. Which is decided when it starts.",
+                &values,
+            ),
+            Reaches::Acp => wording.say(
+                "%{agent} is spoken to over the Agent Client Protocol (ACP), which hands it the app's MCP server, %{server}, for the tools.",
+                &values,
+            ),
+        }
+    }
+
     /// The ACP agent the app's settings name, if `kind` is one.
     fn acp_agent(&self, kind: AgentKind, cx: &App) -> Option<AcpAgent> {
         if kind != AgentKind::Acp {
@@ -634,6 +668,9 @@ impl AgentPanel {
         let mcp = matches!(kind, AgentKind::Pi | AgentKind::Pig)
             && path::has_builtin_mcp(&program, &search);
         let chosen = self.chosen_for(kind, cx);
+        if matches!(kind, AgentKind::Pi | AgentKind::Pig) {
+            self.builtin_mcp.insert(kind, mcp);
+        }
         if matches!(kind, AgentKind::Pi | AgentKind::Pig) && !self.models.contains_key(&kind) {
             self.models.insert(kind, path::models(&program, &search));
         }
@@ -895,6 +932,7 @@ impl Render for AgentPanel {
         let theme = cx.theme();
         let kind = (self.setup.agent)(cx);
         let label = self.label(kind, cx);
+        let connection = self.connection_said(kind, &label);
         let wording = &self.setup.wording;
         let reading = relative(self.setup.line_height);
         let topic = self.looking_at.clone();
@@ -1025,7 +1063,14 @@ impl Render for AgentPanel {
                                     .text_color(theme.foreground)
                                     .child(title),
                             )
-                            .child(label),
+                            .child(label)
+                            .child(
+                                Button::new("agent-connection")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(IconName::Info).small())
+                                    .tooltip(connection),
+                            ),
                     )
                     .when(busy, |header| header.child(answering))
                     .when(!busy && answering_elsewhere > 0, |header| {
@@ -1055,6 +1100,32 @@ impl Render for AgentPanel {
                     .border_color(theme.border)
                     .child(Textarea::new(&self.input)),
             )
+    }
+}
+
+/// How an agent reaches the app's tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reaches {
+    /// Through the app's MCP server, which it's started with.
+    Mcp,
+    /// By running the app's command, since it has no MCP.
+    Command,
+    /// Over the Agent Client Protocol, which gives it the MCP server.
+    Acp,
+    /// Pi and Pi in Go before they've started, when whether they have MCP isn't known yet.
+    Either,
+}
+
+/// How `kind` reaches the app's tools, given whether it has MCP built in if it's a Pi or Pi in Go that has started.
+fn reaches(kind: AgentKind, builtin_mcp: Option<bool>) -> Reaches {
+    match kind {
+        AgentKind::Claude => Reaches::Mcp,
+        AgentKind::Omp | AgentKind::Acp => Reaches::Acp,
+        AgentKind::Pi | AgentKind::Pig => match builtin_mcp {
+            Some(true) => Reaches::Mcp,
+            Some(false) => Reaches::Command,
+            None => Reaches::Either,
+        },
     }
 }
 
@@ -1103,8 +1174,19 @@ fn entry(said: &Said) -> Entry {
 
 #[cfg(test)]
 mod tests {
-    use super::{Said, entry, fill, for_the_web, load};
-    use typecase_agent::transcript;
+    use super::{Reaches, Said, entry, fill, for_the_web, load, reaches};
+    use typecase_agent::{AgentKind, transcript};
+
+    #[test]
+    fn each_agent_is_said_to_reach_the_tools_as_it_does() {
+        assert_eq!(reaches(AgentKind::Claude, None), Reaches::Mcp);
+        assert_eq!(reaches(AgentKind::Omp, None), Reaches::Acp);
+        assert_eq!(reaches(AgentKind::Acp, None), Reaches::Acp);
+        // A Pi's way is known once it has started, and until then it could be either.
+        assert_eq!(reaches(AgentKind::Pi, None), Reaches::Either);
+        assert_eq!(reaches(AgentKind::Pi, Some(true)), Reaches::Mcp);
+        assert_eq!(reaches(AgentKind::Pig, Some(false)), Reaches::Command);
+    }
 
     #[test]
     fn the_panels_words_are_filled_in_after_they_are_translated() {
