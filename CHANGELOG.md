@@ -3,6 +3,13 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.17.1 — 2026-11-07
+
+### Fixed
+
+- An `AcpAgent` with nothing in its `env` leaves it out when it's written, so an app that keeps one in its settings,
+  as Red Pen does, doesn't get an empty table for it.
+
 ## 0.17.0 — 2026-11-07
 
 ### Added
