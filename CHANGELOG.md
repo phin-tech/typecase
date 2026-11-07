@@ -3,6 +3,21 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.16.0 — 2026-11-07
+
+### Added
+
+- **A tour.** `tour::Tour` walks someone through a window a step at a time, from driver.js's and React Joyride's
+  ideas: each step dims the window but for what it points at, marks it, and puts a card beside it with `2 of 5`,
+  Skip, Back and Next. The app marks targets with `.tour_target(name)`; a step points at one with `.on(name)`, at an
+  area with `.area(bounds)`, or at nothing, for a card in the middle. A step goes on with Next, Return or →, with
+  `.advance_on_click()`, or with `.until(signal)` when the app calls `tour.signal`; `.beacon()` waits as a pulsing
+  dot first. It says `TourEvent::Shown`, `Done` and `Skipped`.
+- **How a tour looks** is a `TourStyle`: plain, `hand_drawn()` (marker boxes, sketched buttons, an arrow, Noteworthy)
+  or `highlighter()` with `.highlight(color)`, each setting changeable, the theme's colours unless it says
+  otherwise. `with_card` draws a card of the app's own. `tour::beacon` is the dot alone, for a hint.
+  [docs/tour.md](docs/tour.md) goes through adding one, and `cargo run --example tour` shows every kind.
+
 ## 0.15.0 — 2026-11-07
 
 ### Added
