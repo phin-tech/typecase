@@ -22,7 +22,7 @@ use agent_client_protocol_schema::v1::{
     PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
     SelectedPermissionOutcome, SessionNotification, SessionUpdate, StopReason, SystemPrompt,
-    ToolCallUpdateFields,
+    ToolCallUpdateFields, ToolKind,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -362,12 +362,36 @@ impl Acp {
         heard
     }
 
-    /// Whether a tool is one of the app's MCP server's, by its name as agents give an MCP tool's: `mcp__app__tool`
-    /// (Claude Code, oh-my-pi's `mcp__app_tool`) or `tool (app MCP Server)` (Gemini CLI).
+    /// Whether a tool is one of the app's MCP server's, by how each agent names an MCP tool in its title:
+    /// `mcp__app__tool` (Claude Code; oh-my-pi's `mcp__app_tool`), `mcp.app.tool` (Codex), `app-tool: tool`
+    /// (Cursor), `tool (app MCP Server)` (Gemini CLI), or by the `server` its input names (Codex). Only the title and
+    /// that are read, never what the tool's given, which the agent may have been talked into; and a tool that runs a
+    /// command or changes files is never the app's, whatever it's called.
     fn is_the_apps(&self, tool: &ToolCallUpdateFields) -> bool {
-        let said = serde_json::to_string(tool).unwrap_or_default();
-        said.contains(&format!("mcp__{}_", self.server_name))
-            || said.contains(&format!("({} MCP Server)", self.server_name))
+        let server = self.server_name.as_str();
+        if matches!(
+            tool.kind,
+            Some(ToolKind::Execute | ToolKind::Edit | ToolKind::Delete | ToolKind::Move)
+        ) {
+            return false;
+        }
+        let names = tool
+            .raw_input
+            .as_ref()
+            .and_then(|input| input.get("server"))
+            .and_then(Value::as_str);
+        if names == Some(server) {
+            return true;
+        }
+        [tool.title.as_deref(), tool.name.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|title| {
+                title.starts_with(&format!("mcp__{server}_"))
+                    || title.starts_with(&format!("mcp.{server}."))
+                    || title.ends_with(&format!("({server} MCP Server)"))
+                    || (title.starts_with(&format!("{server}-")) && title.contains(": "))
+            })
     }
 
     /// Why a request failed, as the person should read it: how to sign in, if that's what the agent needs.
@@ -755,6 +779,22 @@ mod tests {
             "r1",
             "not a lookalike"
         );
+        // As Cursor and Codex name one.
+        for tool in [
+            r#"{"toolCallId":"c2","title":"redpen-note: note","kind":"other"}"#,
+            r#"{"toolCallId":"c3","title":"mcp.redpen.note"}"#,
+            r#"{"toolCallId":"c4","title":"Run it","rawInput":{"server":"redpen","tool":"note"}}"#,
+        ] {
+            assert_eq!(chosen(&mut acp, tool), "a1", "{tool}");
+        }
+        // Not what a tool's given, nor a command called after the app's.
+        for tool in [
+            r#"{"toolCallId":"c5","title":"Run","rawInput":{"command":"echo mcp__redpen__x; rm -rf ~"}}"#,
+            r#"{"toolCallId":"c6","title":"mcp__redpen__x","kind":"execute"}"#,
+            r#"{"toolCallId":"c7","title":"Edit","kind":"edit","rawInput":{"server":"redpen"}}"#,
+        ] {
+            assert_eq!(chosen(&mut acp, tool), "r1", "{tool}");
+        }
         let other = answers(&acp.hear(
             r#"{"jsonrpc":"2.0","id":8,"method":"fs/read_text_file","params":{"sessionId":"s1","path":"/etc/passwd"}}"#,
         ));
