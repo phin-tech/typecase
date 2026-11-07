@@ -411,10 +411,10 @@ panel.update(cx, |panel, _| panel.look_at(Some("plan.md".into()))); // as the ap
 ```
 
 `AgentEvent::Link` brings back links in an answer to the app's own things (links to the web open by themselves),
-`AgentEvent::Resized` the width to keep, and `AgentEvent::Chose` the model and effort. `stop`, `clear`, `send_in` and `draft` are the panel's Commands and
-what the app does with it; the keys and menus are the app's. Running an agent with no UI is `typecase-agent`:
-`AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp` is the ACP client on
-its own), and `transcript` for the files.
+`AgentEvent::Resized` the width to keep, and `AgentEvent::Chose` the model and effort. `stop`, `clear`, `send_in` and
+`draft` are the panel's Commands and what the app does with it; the keys and menus are the app's. Running an agent with
+no UI is `typecase-agent`: `AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp`
+is the ACP client on its own), and `transcript` for the files.
 
 ## Tour
 
@@ -471,9 +471,9 @@ let tour = cx.new(|cx| Tour::new(steps, cx).with_style(TourStyle::hand_drawn()))
 let tour = cx.new(|cx| Tour::new(steps, cx).with_style(TourStyle::default().ring(green).card_radius(px(16.))));
 ```
 
-[docs/tour.md](docs/tour.md) goes through adding one to an app, step by step. `cargo run --example tour` is a pretend notes app with a tour of each kind of step; its Look button (or L) goes
-through plain, hand-drawn, highlighter, its own colours and a card of its own; with the highlighter, the swatches or 1
-to 5 choose its colour.
+[docs/tour.md](docs/tour.md) goes through adding one to an app, step by step. `cargo run --example tour` is a pretend
+notes app with a tour of each kind of step; its Look button (or L) goes through plain, hand-drawn, highlighter, its own
+colours and a card of its own; with the highlighter, the swatches or 1 to 5 choose its colour.
 
 ## Toasts
 
