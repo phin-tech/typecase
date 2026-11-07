@@ -3,6 +3,39 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.17.0 — 2026-11-07
+
+### Added
+
+- **ACP in the Agent panel.** oh-my-pi is run over the Agent Client Protocol (`omp acp --tools=`), so it gets the
+  app's MCP server and none of its own tools, as Claude Code does, and resumes its sessions rather than being told a
+  recap. `AgentKind::Acp` runs any other ACP agent by an `AcpAgent` the app's settings name (`AgentSetup::acp`): it
+  gets the app's server, the briefing as its system prompt where it takes one, and is refused permission for anything
+  but the app's tools. An agent that needs signing in says how. `typecase_agent::acp` is the client on its own, on
+  `agent-client-protocol-schema`'s types, and `Talk` sets up, says to and hears any agent.
+- **The ACP registry.** `typecase_agent::registry` reads the list editors such as Zed show, and `registry::prepare`
+  makes an agent ready to run: an npm one (Codex, Claude) installed once into a folder of its own and run with `node`,
+  as Zed does; a binary one (OpenCode, Cursor) from the `PATH` or downloaded and checked against its sha256; a Python
+  one by `uvx`. Tried live with Codex, OpenCode, Cursor and Claude's adapter.
+- **Pi and Pi in Go get the app's MCP server**, where they have MCP built in (Pi 1.x): it's written into the folder
+  they work in (`.pi/mcp.json`, `.pig/mcp.json`), trusted for the run, and only its tools are allowed. An older one
+  keeps its shell.
+- **Model and effort**, chosen from menus under the panel's header, as each agent offers them; `AgentEvent::Chose`
+  says what was chosen for the app to keep, and `AgentSetup::chosen` gives it again. ACP agents are put in their most
+  careful mode (Codex's `read-only`, Cursor's `ask`, Claude's `default`, OpenCode's `plan`).
+
+### Changed
+
+- `AgentSetup` has `acp` and `chosen`: an app that offers neither sets both to `None`.
+- `Heard` has `Session` (an ACP agent named its session) and `Settings` (what it lets be chosen).
+- `AgentKind::ALL` has `Acp`, so an agent picker lists it unless the app leaves it out.
+- `AgentKind::arguments` takes whether a Pi has MCP built in and what's chosen; `Talk::new` what's chosen.
+- `AcpAgent` has `env`, what it's run with besides the panel's own.
+
+### Fixed
+
+- A Pi or Pi in Go reply its provider refused says why, rather than nothing.
+
 ## 0.16.0 — 2026-11-07
 
 ### Added
