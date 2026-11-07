@@ -146,6 +146,8 @@ what was chosen.
 - A command's `.depth(n)` nests the deeper ones straight after it under it, as subheadings are. Tab goes into them,
   with the title showing where, and Shift-Tab, or Backspace with nothing typed, comes back out to what was typed.
 - The line under the list says what the keys do there, and with nothing chosen, which prefixes there are.
+- Moving the selection with a key says `PaletteEvent::Moved` with where it went, and `set_preview` shows lines
+  under the list, such as the start of the selected Note.
 
 ```rust
 use typecase::palette::{Command, CommandPalette, PaletteEvent, Source};
@@ -162,6 +164,41 @@ cx.subscribe_in(&palette, window, |this, palette, event, window, cx| match event
     PaletteEvent::Run(target) => this.go(target, window, cx),
     PaletteEvent::Key { action, command } => this.act(action, command.as_ref(), palette, cx),
     PaletteEvent::Dismissed => this.focus_editor(window, cx),
+})
+.detach();
+```
+
+### A list the app searches
+
+`.searched()` makes a source a query box: the app finds what's typed, and the palette only shows it. It says
+`PaletteEvent::Query(text)`, with what's typed after the prefix, each time that changes and when the list is chosen,
+and shows the commands the app gives `set_commands` in its order, without matching them again. `add_commands` adds
+results that come in later; `palette.search()` says what's typed now, to drop ones for a query since changed.
+
+- The finished words show as chips, and clicking one takes it out. `set_chips` names them, as `due before Friday`
+  for `due:<fri`, until what's typed changes. Words are read as `typecase_query::typed_words` reads them, so
+  `"good first"` is one.
+- `set_suggestions` lists what the word being typed could become. Tab takes the chosen one, Left and Right choose,
+  and a word ending in `:` waits for its value.
+- Its keys work as any source's do, so `.key("ctrl-l", "insert live list", "query.insert")` and reading
+  `palette.query()` puts the query in a Note.
+- `CommandPalette::new("query", vec![], window, cx).searched()` is a palette that's only a query box, and
+  `set_query` opens it on a saved query. Neither says `Query`, since the app knows; it finds the first results itself.
+
+```rust
+let palette = cx.new(|cx| {
+    CommandPalette::new("run", commands, window, cx)
+        .source(Source::new('?', "query", vec![]).searched().key("ctrl-a", "add tag", "tag.add"))
+});
+cx.subscribe_in(&palette, window, |this, palette, event, window, cx| match event {
+    PaletteEvent::Query(text) => palette.update(cx, |palette, cx| {
+        palette.set_commands(this.find(text), cx);
+        palette.set_suggestions(this.suggest(typecase_query::typed_words(text).1), cx);
+        palette.set_chips(this.describe(text), cx);
+    }),
+    PaletteEvent::Moved(target) => this.preview(palette, target.as_ref(), cx),
+    // Run, Key and Dismissed as before
+    _ => {}
 })
 .detach();
 ```
