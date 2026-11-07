@@ -1,6 +1,6 @@
 [package]
 name = "typecase"
-description = "Parts for GPUI apps on gpui-kit, shared between Phin Tech's: a filter bar with saved searches, a date prompt, a repeat prompt, a quick-add line, a leader menu, a command palette, a keyboard help sheet, themes with a picker, toasts with Undo, a settings window, a Welcome window, and a panel to talk to your own coding agent in."
+description = "Parts for GPUI apps on gpui-kit, shared between Phin Tech's: a filter bar with saved searches, a date prompt, a repeat prompt, a quick-add line, a leader menu, a command palette, a keyboard help sheet, themes with a picker, toasts with Undo, a settings window, a Welcome window, a tour, and a panel to talk to your own coding agent in."
 version.workspace = true
 edition.workspace = true
 publish = false

@@ -394,6 +394,65 @@ and `AgentEvent::Resized` the width to keep. `stop`, `clear`, `send_in` and `dra
 what the app does with it; the keys and menus are the app's. Running an agent with no UI is `typecase-agent`:
 `AgentKind`'s arguments, `say` and `hear` for each protocol, and `transcript` for the files.
 
+## Tour
+
+`typecase::tour` walks someone through the window a step at a time, as driver.js and React Joyride do on the web:
+each step dims the window but for what it points at, rings it, and puts a card beside it with a title, a few words,
+`2 of 5`, and Skip, Back and Next. Return or → is Next, ← is Back, Escape skips.
+
+- The app marks what a step can point at with `.tour_target("name")`, and a step points at it with `.on("name")`. A
+  step can point at an area of the window instead, `.area(bounds)`, or at nothing, for a card in the middle. A name
+  that isn't drawn when its step comes shows in the middle too, and a target that moves is followed.
+- `.placement(Placement::Right)` says which side the card goes on if there's room, and `.padding(px)` how far the
+  dimming stays from the target.
+- A step goes on with Next unless it says otherwise: `.advance_on_click()` goes on when its target is clicked, and the
+  click still reaches it; `.until("starred")` waits for the app to call `tour.signal("starred", window, cx)`, however
+  the person did it. Both let clicks through to the target, and `.interactive()` does for a Next step. The dimmed part
+  takes no clicks.
+- It says `TourEvent::Shown(at)`, `Done` after the last step, and `Skipped(at)`. When to start it, and remembering it
+  was seen, are the app's.
+
+```rust
+use gpui_kit::base::Placement;
+use typecase::tour::{Step, Tour, TourEvent, TourTargetExt as _};
+
+let tour = cx.new(|cx| Tour::new(vec![
+    Step::new("Welcome", "A quick look around."),
+    Step::new("Your notes", "Everything you've written.").on("sidebar").placement(Placement::Right),
+    Step::new("Make one", "Click New.").on("new").advance_on_click(),
+    Step::new("Star it", "Click the star or press S.").on("star").until("starred"),
+], cx));
+tour.update(cx, |tour, cx| tour.start(window, cx));
+// Drawing: `div().child(new_button).tour_target("new")`, and last of the window's children, `self.tour.clone()`.
+```
+
+- `.beacon()` makes a step wait as a pulsing dot on its target, with the window left as it is, until the dot's
+  clicked or Return pressed, as Joyride's beacons do. `tour::beacon(id, color)` is the dot alone, for a hint. With
+  reduced motion on, it holds still.
+
+How it looks is a `TourStyle`, given with `Tour::with_style` or `set_style`. A colour it doesn't set is the theme's.
+
+- `TourStyle::default()` is plain: `.dim(color)`, `.ring(color)`, `.ring_width`, `.ring_radius`, `.gap`, `.card_width`,
+  `.card_background`, `.card_foreground`, `.card_muted`, `.card_border`, `.card_radius`, `.accent` (Next) and
+  `.font(family)`.
+- `TourStyle::hand_drawn()` is drawn with a marker: a wobbly box round the target and the card, hand-drawn buttons, an
+  arrow from the card to the target, and Noteworthy, a handwriting face macOS has. `.arrow(true)` puts the arrow on a
+  plain tour too. The wobble is the same each frame, so a step's drawing holds still.
+- `TourStyle::highlighter()` swipes a highlighter over the target instead (round a tall one, a thick line), with the
+  hand-drawn card, its Next swiped too, and an arrow in ink. `.highlight(color)` chooses the pen: a solid colour is
+  made see-through, one with its own alpha keeps it.
+- `Tour::with_card(|card, window, cx| …)` draws a card of the app's own from a `Card` (its title, body, `at`, `count`
+  and how it goes on), with `card.next`, `card.back` and `card.skip` for its buttons. The tour still places it.
+
+```rust
+let tour = cx.new(|cx| Tour::new(steps, cx).with_style(TourStyle::hand_drawn()));
+let tour = cx.new(|cx| Tour::new(steps, cx).with_style(TourStyle::default().ring(green).card_radius(px(16.))));
+```
+
+[docs/tour.md](docs/tour.md) goes through adding one to an app, step by step. `cargo run --example tour` is a pretend notes app with a tour of each kind of step; its Look button (or L) goes
+through plain, hand-drawn, highlighter, its own colours and a card of its own; with the highlighter, the swatches or 1
+to 5 choose its colour.
+
 ## Toasts
 
 `typecase::Toast` says what just happened in a corner of the window, with a button to take it back: `Archived 3 ·
