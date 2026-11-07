@@ -31,6 +31,7 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::text::TextView;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -933,6 +934,10 @@ impl Render for AgentPanel {
         let kind = (self.setup.agent)(cx);
         let label = self.label(kind, cx);
         let connection = self.connection_said(kind, &label);
+        let connection_title = self
+            .setup
+            .wording
+            .say("How %{agent} reaches the tools", &[("agent", &label)]);
         let wording = &self.setup.wording;
         let reading = relative(self.setup.line_height);
         let topic = self.looking_at.clone();
@@ -1065,11 +1070,32 @@ impl Render for AgentPanel {
                             )
                             .child(label)
                             .child(
-                                Button::new("agent-connection")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(IconName::Info).small())
-                                    .tooltip(connection),
+                                div()
+                                    .id("agent-connection")
+                                    // A small panel on hover: what it is, and the sentence that says.
+                                    .tooltip(move |window, cx| {
+                                        let (title, said) =
+                                            (connection_title.clone(), connection.clone());
+                                        Tooltip::element(move |_, cx| {
+                                            v_flex()
+                                                .max_w(rems(17.))
+                                                .py_1()
+                                                .gap_0p5()
+                                                .child(div().font_semibold().child(title.clone()))
+                                                .child(
+                                                    div()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(said.clone()),
+                                                )
+                                        })
+                                        .build(window, cx)
+                                    })
+                                    .child(
+                                        Button::new("agent-connection-icon")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(Icon::new(IconName::Info).small()),
+                                    ),
                             ),
                     )
                     .when(busy, |header| header.child(answering))
