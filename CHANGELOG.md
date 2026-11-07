@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.17.2 — 2026-11-07
+
+### Added
+
+- The Agent panel's header has an info icon beside the agent's name. Hovering it shows a small panel saying how the
+  agent reaches the app's tools: through the app's MCP server, by running the app's command (a Pi or Pi in Go without
+  MCP built in), or over ACP, which hands it the server. A Pi or Pi in Go says either until it has started.
+
 ## 0.17.1 — 2026-11-07
 
 ### Fixed
