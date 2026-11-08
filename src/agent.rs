@@ -804,6 +804,8 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) {
         let showing = *topic == self.looking_at;
+        // Followed down only if it was at the bottom before this arrived: someone scrolled up to read is left there.
+        let following = self.at_bottom();
         let file = self.file(topic);
         let Some(thread) = self.threads.get_mut(topic) else {
             return;
@@ -855,10 +857,16 @@ impl AgentPanel {
             self.deliver(topic.clone(), message, cx);
         }
         self.save(topic);
-        if showing {
+        if showing && following {
             self.scroll.scroll_to_bottom();
         }
         cx.notify();
+    }
+
+    /// Whether the conversation is scrolled to its end, or near enough, or has nothing to scroll.
+    fn at_bottom(&self) -> bool {
+        let (offset, most) = (self.scroll.offset().y, self.scroll.max_offset().y);
+        most <= px(0.) || -offset >= most - px(24.)
     }
 
     /// An agent's output has ended: it's stopped, whether asked to or not.
