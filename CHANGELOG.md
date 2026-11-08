@@ -3,6 +3,18 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.17.5 — 2026-11-08
+
+### Added
+
+- `terminal`, behind the `terminal` feature: a terminal on libghostty-vt, gpui-cn's (vendored in
+  `vendor/gpui-cn-terminal`) moved onto gpui-kit 0.9, taking gpui-kit's theme for its font and status pill. Building
+  it needs Zig 0.17; the first build fetches Ghostty's source.
+- `terminal::ScriptedTerminal` plays a `Script` into one, to show a command line: commands typed a key at a time after
+  the prompt, what they print (coloured with `ansi::`), dimmed comments, pauses, clearing and repeating. Over its
+  corner are Skip to the end, Replay and Copy the commands. It says `ScriptedEvent::Done` at the end, and with reduced
+  motion on shows the end at once. `cargo run --example terminal --features terminal` shows one.
+
 ## 0.17.4 — 2026-11-08
 
 ### Added
