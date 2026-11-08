@@ -1,0 +1,35 @@
+[package]
+name = "gpui-cn-terminal"
+version = "0.8.0"
+edition = "2024"
+rust-version = "1.96"
+description = "gpui-cn 0.8.0's terminal (libghostty-vt), vendored into Typecase for gpui-kit 0.9."
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+ghostty-vt = "=0.8.0"
+gpui-kit = "=0.9.0"
+smol = "2"
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+portable-pty = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+]
+
+[dev-dependencies]
+gpui-kit = { version = "=0.9.0", features = ["test-support"] }
+
+[features]
+test-support = ["gpui-kit/test-support"]

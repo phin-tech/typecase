@@ -24,6 +24,8 @@
 //!   reorder, remove and choose. Keeping them is the app's.
 //! - [`settings`]: a settings window's frame, a sidebar of sections beside the one chosen, with the app's
 //!   sections and an Appearance one, and a way to open it as a window of its own.
+//! - [`terminal`] (feature `terminal`): a terminal on libghostty-vt, gpui-cn's, and a scripted one that shows how a
+//!   command line is used, typing each command and printing what it prints. Building it needs Zig 0.17.
 //! - [`theme`]: the shared themes (Typecase, Gruvppuccin, Nightbrew Cove), switching between them and
 //!   light, dark or the system's, and a picker to do it with.
 //! - [`toast`]: a few words in a corner about what just happened, such as `Archived 3`, with a button
@@ -45,6 +47,8 @@ pub mod relative_time;
 pub mod repeat_prompt;
 pub mod saved_searches;
 pub mod settings;
+#[cfg(feature = "terminal")]
+pub mod terminal;
 pub mod theme;
 pub mod toast;
 pub mod tour;
