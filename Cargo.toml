@@ -1,6 +1,6 @@
 [package]
 name = "typecase"
-description = "Parts for GPUI apps on gpui-kit, shared between Phin Tech's: a filter bar with saved searches, a date prompt, a repeat prompt, a quick-add line, a leader menu, a command palette, a keyboard help sheet, themes with a picker, toasts with Undo, a settings window, a font picker, a Welcome window, a tour, and a panel to talk to your own coding agent in."
+description = "Parts for GPUI apps on gpui-kit, shared between Phin Tech's: a filter bar with saved searches, a date prompt, a repeat prompt, a quick-add line, a leader menu, a command palette, a keyboard help sheet, themes with a picker, toasts with Undo, a settings window, a font picker, a Welcome window, a tour, a panel to talk to your own coding agent in, and a terminal, with a scripted one to show a command line."
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -34,10 +34,14 @@ futures = "0.3"
 gpui-kit = "=0.9.0"
 # With the `serde` feature: saving ThemeSettings.
 serde = { version = "1", features = ["derive"], optional = true }
+# With the `terminal` feature: gpui-cn's terminal on libghostty-vt, vendored. Building it needs Zig 0.17.
+gpui-cn-terminal = { path = "vendor/gpui-cn-terminal", version = "0.8.0", optional = true }
 
 [features]
 # Serialize and Deserialize for theme::ThemeSettings and theme::Appearance, for an app that saves them.
 serde = ["dep:serde"]
+# A terminal on libghostty-vt, and a scripted one to show a command line. Building it needs Zig 0.17 on the PATH.
+terminal = ["dep:gpui-cn-terminal"]
 
 [dev-dependencies]
 gpui-kit = { version = "=0.9.0", features = ["test-support"] }
@@ -54,3 +58,7 @@ gpui-pre-macos = { opt-level = 3 }
 # Typecase builds and tests against the same patched gpui-base its apps use. See vendor/README.md.
 [patch.crates-io]
 gpui-base = { path = "vendor/gpui-base" }
+
+[[example]]
+name = "terminal"
+required-features = ["terminal"]

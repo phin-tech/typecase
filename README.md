@@ -587,10 +587,48 @@ When to show it, and remembering that it was shown, are the app's. An app whose 
 puts a `WelcomeFrame` in a view of its own that handles them, in a window opened with `welcome::window_options`, as
 Red Pen does so `cmd-q` works there too.
 
+## Terminal
+
+`typecase::terminal`, with the `terminal` feature, is a terminal on libghostty-vt, Ghostty's, and a scripted one that
+shows how a command line is used: a tool's documentation, its Welcome, its settings for a CLI. The terminal is
+gpui-cn's, vendored for gpui-kit 0.9 ([vendor/gpui-cn-terminal](vendor/gpui-cn-terminal/README.md)). Building it needs
+Zig 0.17 on the `PATH`; the first build fetches Ghostty's source.
+
+- A `Script` is commands and what they print, in order. `.run(command)` types one a key at a time after the prompt
+  and presses Return; `.output(text)` is what it printed, a line to each `\n`; `.comment(text)` prints a dimmed
+  `# …` line; `.pause(wait)` waits; `.clear()` clears the screen. `.prompt(…)` changes the green `$ `, `.typing(…)`
+  the time between keys, and `.repeats()` starts again after the end.
+- `ansi::green`, `red`, `bold`, `dim` and the rest colour the output, as a program's would. Any escape a terminal
+  reads will do.
+- `ScriptedTerminal::new(script, window, cx)` plays it as soon as it's made. Over its corner, while the pointer's
+  on it, are Skip to the end, Replay, and Copy, which copies the commands. `skip`, `replay` and `set_script` do the
+  same from code, and `ScriptedEvent::Done` says it reached the end. With reduced motion on, it shows the end at once.
+- It's a whole terminal: `ScriptedTerminal::with_config` takes colours and a font, a `TerminalConfig`, and
+  `.terminal()` is its `TerminalState`. Text in it can be selected and copied.
+- The rest of gpui-cn's terminal is here too: `TerminalState::local` runs the person's login shell, `StreamSource`
+  is one the app feeds, `default_key_bindings()` are Ghostty's keys for copy, paste, scrolling and zoom.
+
+```rust
+use typecase::terminal::{Script, ScriptedTerminal, ansi};
+
+let script = Script::new()
+    .comment("Add a note, due Friday")
+    .run("notes add 'Pay rent' due:fri")
+    .output(format!("{} Added #12 Pay rent, due Fri 14 Nov", ansi::green("✓")))
+    .run("notes ls due:week")
+    .output("#12  Pay rent        Fri 14 Nov\n#9   Renew passport  Sun 16 Nov");
+let terminal = cx.new(|cx| ScriptedTerminal::new(script, window, cx));
+// Drawn at the size of whatever it's put in: `div().h(px(240.)).child(terminal.clone())`.
+```
+
+`cargo run --example terminal --features terminal` plays a pretend notes app's commands, over and over; its Shell
+button swaps in your own shell.
+
 ## Using it
 
 ```toml
 typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.4" }
+# With the terminal, which needs Zig 0.17 to build: features = ["terminal"]
 typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.4" } # headless
 typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.4" } # headless
 typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.4" } # headless
