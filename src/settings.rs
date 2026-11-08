@@ -7,12 +7,17 @@
 //!
 //! What a section changes, and saving it, are the app's: a section is drawn from the app's state
 //! each frame, as any view is.
+//!
+//! The controls, so every app's settings look alike: a switch for something on or off, a
+//! [`Choice`] for one of several things, and a [`crate::font_picker::FontPicker`] for a font.
 
 use std::rc::Rc;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::group_box::GroupBoxVariant;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SelectIndex, SettingGroup, SettingItem, SettingPage, Settings};
-use gpui_kit::component::{ActiveTheme as _, Icon};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use gpui_kit::*;
 
 use crate::theme::{self, Appearance, ThemePicker};
@@ -99,7 +104,7 @@ impl Section {
     fn into_page(self) -> SettingPage {
         let mut page =
             match self.body {
-                Body::Page(page) => return *page,
+                Body::Page(page) => *page,
                 Body::Draw(draw) => {
                     let keywords: Vec<SharedString> = std::iter::once(self.name.clone())
                         .chain(self.keywords)
@@ -119,6 +124,79 @@ impl Section {
             page = page.description(description);
         }
         page
+    }
+}
+
+type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// One of several things, as a pop-up button: the one chosen on it, and a menu of them all with
+/// that one ticked. It's the control for a setting that's one of a few, as a switch is for one
+/// that's on or off.
+#[derive(IntoElement)]
+pub struct Choice {
+    id: ElementId,
+    options: Vec<SharedString>,
+    chosen: Option<usize>,
+    disabled: bool,
+    on_choose: Option<Choose>,
+}
+
+impl Choice {
+    /// `options` in the menu's order, and the one at `chosen` on the button.
+    pub fn new<S: Into<SharedString>>(
+        id: impl Into<ElementId>,
+        options: impl IntoIterator<Item = S>,
+        chosen: Option<usize>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            options: options.into_iter().map(Into::into).collect(),
+            chosen,
+            disabled: false,
+            on_choose: None,
+        }
+    }
+
+    /// Called with the option chosen from the menu, by its place in `options`.
+    pub fn on_choose(mut self, choose: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_choose = Some(Rc::new(choose));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl RenderOnce for Choice {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let label = self
+            .chosen
+            .and_then(|at| self.options.get(at).cloned())
+            .unwrap_or_else(|| "—".into());
+        let (options, chosen, on_choose) = (self.options, self.chosen, self.on_choose);
+        Button::new(self.id)
+            .outline()
+            .small()
+            .label(label)
+            .dropdown_caret(true)
+            .disabled(self.disabled)
+            .dropdown_menu(move |mut menu: PopupMenu, _, _| {
+                for (at, option) in options.iter().enumerate() {
+                    let on_choose = on_choose.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(option.clone())
+                            .checked(chosen == Some(at))
+                            .on_click(move |_, window, cx| {
+                                if let Some(choose) = &on_choose {
+                                    choose(at, window, cx);
+                                }
+                            }),
+                    );
+                }
+                menu
+            })
     }
 }
 

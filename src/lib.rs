@@ -23,7 +23,10 @@
 //! - [`saved_searches`]: a sidebar list of named searches, kept as the filter bar's text, to add, rename,
 //!   reorder, remove and choose. Keeping them is the app's.
 //! - [`settings`]: a settings window's frame, a sidebar of sections beside the one chosen, with the app's
-//!   sections and an Appearance one, and a way to open it as a window of its own.
+//!   sections and an Appearance one, and a way to open it as a window of its own. [`settings::Choice`] is the
+//!   pop-up button for a setting that's one of several things.
+//! - [`font_picker`]: a pop-up of the fonts installed, each named in its own face, with a box to find one, and the
+//!   app's own choices first.
 //! - [`theme`]: the shared themes (Typecase, Gruvppuccin, Nightbrew Cove), switching between them and
 //!   light, dark or the system's, and a picker to do it with.
 //! - [`toast`]: a few words in a corner about what just happened, such as `Archived 3`, with a button
@@ -36,6 +39,7 @@
 pub mod agent;
 pub mod date_prompt;
 pub mod filter_bar;
+pub mod font_picker;
 pub mod help;
 pub mod leader;
 pub mod overlay;

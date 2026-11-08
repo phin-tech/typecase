@@ -530,6 +530,31 @@ frame.update(cx, |frame, cx| frame.show("Accounts", cx));
 What a section changes, and saving it, are the app's. Microfiche's settings are a TOML file it reads at start
 and opens to edit, with completion; nothing there was general enough to bring.
 
+### Controls
+
+So every app's settings look alike: a switch for something on or off, a `Choice` for one of several things, and a
+`FontPicker` for a font. A setting's name goes on the left and its control on the right, as gpui-kit's
+`SettingItem::new(name, field)` puts them.
+
+- `settings::Choice::new(id, options, chosen).on_choose(|at, window, cx| …)` is a pop-up button: the option chosen
+  on it, and a menu of them all with that one ticked.
+- `font_picker::FontPicker::new(presets, chosen, window, cx)` is a pop-up of the families installed, each named in
+  its own face, with a box to find one by name. `Preset`s come first, for choices that follow the theme rather than
+  name a family, such as "The app's font". It says `FontPickerEvent::Chose(font)`; `show(font)` puts a choice made
+  elsewhere, such as a reset, on the button.
+
+```rust
+use typecase::font_picker::{Font, FontPicker, FontPickerEvent, Preset};
+use typecase::settings::Choice;
+
+Choice::new("refresh", ["1 min", "3 min", "5 min"], Some(1))
+    .on_choose(|at, window, cx| set_refresh(at, window, cx));
+
+let presets = vec![Preset { key: "app".into(), label: "The app's font".into(), face: theme.font_family.clone() }];
+let picker = cx.new(|cx| FontPicker::new(presets, Some(Font::Preset("app".into())), window, cx));
+cx.subscribe_in(&picker, window, |_, _, FontPickerEvent::Chose(font), window, cx| keep(font, window, cx));
+```
+
 ## Welcome
 
 `typecase::welcome` is a few steps shown at a first launch, and again from the Help menu, from Red Pen's, made

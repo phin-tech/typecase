@@ -3,6 +3,20 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- `settings::Choice`, a pop-up button for a setting that's one of several things: the option chosen on it, and a
+  menu of them all with that one ticked.
+- `font_picker::FontPicker`, a pop-up of the font families installed, each named in its own face, with a box to
+  find one by name, and the app's own choices (such as "The app's font") first.
+
+### Fixed
+
+- A settings section made with `Section::page` keeps the icon and description given to it. They were dropped, so
+  its line in the sidebar had no icon.
+
 ## 0.17.3 — 2026-11-08
 
 ### Fixed
