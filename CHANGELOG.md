@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.17.3 — 2026-11-08
+
+### Fixed
+
+- The Agent panel follows the agent's output down only when the conversation was at the bottom. Someone who has
+  scrolled up to read is left there while the agent goes on; sending a message or changing conversation still
+  scrolls down.
+
 ## 0.17.2 — 2026-11-07
 
 ### Added

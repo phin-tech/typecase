@@ -565,11 +565,11 @@ Red Pen does so `cmd-q` works there too.
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.2" }
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.2" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.2" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.2" } # headless
-typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.2" } # headless
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.3" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.3" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.3" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.3" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.3" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to
