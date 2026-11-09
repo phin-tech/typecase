@@ -26,7 +26,7 @@ use agent_client_protocol_schema::v1::{
     PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
     SelectedPermissionOutcome, SessionNotification, SessionUpdate, StopReason, SystemPrompt,
-    ToolCallUpdateFields, ToolKind,
+    ToolCallStatus, ToolCallUpdateFields, ToolKind,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -390,31 +390,32 @@ impl Acp {
                 _ => vec![],
             },
             SessionUpdate::ToolCall(call) => {
-                let known = Known {
+                let id = call.tool_call_id.0.to_string();
+                // The same call said again is an update to it.
+                if self.tools.contains_key(&id) {
+                    let known = self.tools.get_mut(&id).expect("just found");
+                    known.title = Some(call.title.clone());
+                    if call.raw_input.is_some() {
+                        known.raw_input = call.raw_input.clone();
+                    }
+                    return say_when_ready(known);
+                }
+                let known = self.tools.entry(id).or_insert(Known {
                     title: Some(call.title.clone()),
                     name: call.name.clone(),
                     kind: Some(call.kind),
                     raw_input: call.raw_input.clone(),
-                };
-                let new = self
-                    .tools
-                    .insert(call.tool_call_id.0.to_string(), known)
-                    .is_none();
-                // The agent's own thinking, as Codex's Guardian Review of a call, isn't a tool it uses.
-                if !new || call.kind == ToolKind::Think {
-                    return vec![];
-                }
-                vec![Heard::Tool {
-                    name: call.title,
-                    input: input(call.raw_input.as_ref()),
-                }]
+                    ..Known::default()
+                });
+                say_when_ready(known)
             }
             SessionUpdate::ToolCallUpdate(update) => {
-                self.tools
+                let known = self
+                    .tools
                     .entry(update.tool_call_id.0.to_string())
-                    .or_default()
-                    .learn(&update.fields);
-                vec![]
+                    .or_default();
+                known.learn(&update.fields);
+                say_when_ready(known)
             }
             _ => vec![],
         }
@@ -445,16 +446,17 @@ impl Acp {
         let mut heard = vec![];
         let call = &request.tool_call;
         let call_id = call.tool_call_id.0.to_string();
-        let new = !self.tools.contains_key(&call_id);
         let known = self.tools.entry(call_id).or_default();
         known.learn(&call.fields);
-        let known = known.clone();
-        if new {
+        // Asked about, it's said now, as it is, if it hasn't been.
+        if !known.said && known.kind != Some(ToolKind::Think) {
+            known.said = true;
             heard.push(Heard::Tool {
                 name: known.title.clone().unwrap_or_else(|| "tool".to_string()),
                 input: input(known.raw_input.as_ref()),
             });
         }
+        let known = known.clone();
         let kinds = if self.is_the_apps(&known) {
             [
                 PermissionOptionKind::AllowOnce,
@@ -626,11 +628,22 @@ struct Known {
     name: Option<String>,
     kind: Option<ToolKind>,
     raw_input: Option<Value>,
+    /// It's done, or failed, so nothing more is coming to say it by.
+    finished: bool,
+    /// It's been said. One that came with no input waits for it, since an agent such as Cursor names a call as its
+    /// arguments arrive and says "MCP: tool" until they have.
+    said: bool,
 }
 
 impl Known {
     /// What `fields` add: a field they don't give is left as it was.
     fn learn(&mut self, fields: &ToolCallUpdateFields) {
+        if fields.status.is_some() {
+            self.finished |= matches!(
+                fields.status,
+                Some(ToolCallStatus::Completed | ToolCallStatus::Failed)
+            );
+        }
         if fields.title.is_some() {
             self.title = fields.title.clone();
         }
@@ -644,6 +657,20 @@ impl Known {
             self.raw_input = fields.raw_input.clone();
         }
     }
+}
+
+/// Says a tool call once it can be said well: as it comes if it has its input, or once an update gives it some or it
+/// finishes. The agent's own thinking, as Codex's Guardian Review of a call, isn't a tool it uses, and isn't said.
+fn say_when_ready(known: &mut Known) -> Vec<Heard> {
+    let has_input = !input(known.raw_input.as_ref()).is_empty();
+    if known.said || known.kind == Some(ToolKind::Think) || !(has_input || known.finished) {
+        return vec![];
+    }
+    known.said = true;
+    vec![Heard::Tool {
+        name: known.title.clone().unwrap_or_else(|| "tool".to_string()),
+        input: input(known.raw_input.as_ref()),
+    }]
 }
 
 /// What a `session/update` says, read without a session: more of the reply, or a tool being used, by the title the
@@ -1242,9 +1269,33 @@ for line in sys.stdin:
     }
 
     #[test]
+    fn a_tool_named_as_its_arguments_arrive_is_said_by_its_name_once_they_have() {
+        let mut acp = ready(INITIALIZED, true);
+        // As Cursor says an MCP call: no name until its arguments are in.
+        let begun = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"MCP: tool","kind":"other","status":"pending"}}}"#;
+        assert!(acp.hear(begun).is_empty(), "held until it's named");
+        let named = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","title":"microfiche: read_note","rawInput":{"note":"plan.fiche"}}}}"#;
+        assert_eq!(
+            acp.hear(named),
+            [Heard::Tool {
+                name: "microfiche: read_note".into(),
+                input: r#"{"note":"plan.fiche"}"#.into()
+            }]
+        );
+        let done = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}}}"#;
+        assert!(acp.hear(done).is_empty(), "said once");
+
+        // One that never gets any input is said as it ends.
+        let bare = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c2","title":"Listing","kind":"read","status":"pending"}}}"#;
+        assert!(acp.hear(bare).is_empty());
+        let ended = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c2","status":"completed"}}}"#;
+        assert_eq!(acp.hear(ended).len(), 1);
+    }
+
+    #[test]
     fn a_tool_said_again_to_update_it_is_said_once_and_one_asked_about_first_is_said_then() {
         let mut acp = ready(INITIALIZED, true);
-        let call = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Reading","kind":"read","status":"pending"}}}"#;
+        let call = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Reading","kind":"read","status":"pending","rawInput":{"path":"a.md"}}}}"#;
         assert_eq!(acp.hear(call).len(), 1);
         assert!(acp.hear(call).is_empty(), "the same call, updated");
         let asked = r#"{"jsonrpc":"2.0","id":9,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c2","title":"rm -rf build","rawInput":{"command":"rm -rf build"}},"options":[{"optionId":"r","name":"Reject","kind":"reject_once"}]}}"#;

@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.19.1 — 2026-11-09
+
+### Fixed
+
+- An ACP agent's tool call is said by its name and input. One that comes with no input yet is held until an update
+  gives it some, or it ends: Cursor says an MCP call as "MCP: tool" until its arguments are in, so every call to the
+  app's tools read that way.
+
 ## 0.19.0 — 2026-11-09
 
 ### Added
