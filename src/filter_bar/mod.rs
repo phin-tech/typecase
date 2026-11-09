@@ -57,6 +57,8 @@ pub struct FilterBar {
     filters: Filters,
     /// Suggestions closed with Escape, until the next change.
     closed: bool,
+    /// Whether the arrows have moved through the suggestions since the last change, so Return takes the one chosen.
+    moved: bool,
     pick: usize,
     /// Why what was typed couldn't be read, until it's changed.
     error: Option<String>,
@@ -87,6 +89,7 @@ impl FilterBar {
             choices: Rc::new(choices),
             filters: Filters::default(),
             closed: false,
+            moved: false,
             pick: 0,
             error: None,
             _input: vec![subscription],
@@ -152,6 +155,7 @@ impl FilterBar {
     /// Follows what changed in the box: pills are filters as soon as they're there, and the rest waits for Return.
     fn typed(&mut self, cx: &mut Context<Self>) {
         self.pick = 0;
+        self.moved = false;
         self.closed = false;
         self.error = None;
         let ids: Vec<String> = self
@@ -177,6 +181,25 @@ impl FilterBar {
         }
         plain.push_str(&value[at..]);
         plain.trim().to_string()
+    }
+
+    /// Whether the word at the cursor is a bare word that could begin a kind's key, `pr` for `priority:`, rather than
+    /// a value being typed after one. Return reads such a word as words to search for, unless the arrows chose a
+    /// suggestion for it: someone typing `printer` means `printer`.
+    fn typing_a_key(&self, cx: &App) -> bool {
+        let state = self.input.read(cx);
+        let value = state.value().to_string();
+        let cursor = state.cursor().min(value.len());
+        let tokens_end = state
+            .tokens()
+            .iter()
+            .map(|span| span.range().end)
+            .filter(|end| *end <= cursor)
+            .max()
+            .unwrap_or(0);
+        let start = query::word_start(&value[..cursor], tokens_end);
+        let word = &value[start..cursor];
+        !word.is_empty() && matches!(query::typing(word, &self.kinds), Typing::Key(_))
     }
 
     /// Where the word at the cursor starts, and what could finish it.
@@ -441,6 +464,7 @@ impl FilterBar {
         };
         let last = found.len() - 1;
         self.pick = self.pick.min(last).saturating_add_signed(by).min(last);
+        self.moved = true;
         cx.stop_propagation();
         cx.notify();
     }
@@ -558,7 +582,10 @@ impl Render for FilterBar {
                             // These run before the box sees the key, so only open suggestions take the arrows.
                             .capture_action(cx.listener(|this, _: &Enter, window, cx| {
                                 cx.stop_propagation();
-                                if !this.accept(window, cx) {
+                                // A bare word that could start a key is searched for, unless a suggestion was chosen
+                                // for it with the arrows; Tab still takes the first.
+                                let searched = this.typing_a_key(cx) && !this.moved;
+                                if searched || !this.accept(window, cx) {
                                     this.commit(window, cx);
                                 }
                             }))
@@ -739,6 +766,34 @@ mod tests {
             cx.debug_bounds("filter-suggestion-0").is_none(),
             "escape closes them"
         );
+    }
+
+    #[gpui_kit::test]
+    fn return_searches_a_word_that_could_start_a_key(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        // `rep` could begin `repo:`, and is suggested, but Return means the word.
+        cx.simulate_input("rep");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("filter-suggestion-0").is_some(),
+            "repo: is offered"
+        );
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let filters = filters(&bar, cx);
+        assert!(filters.pills.is_empty());
+        assert_eq!(filters.text, "rep");
+    }
+
+    #[gpui_kit::test]
+    fn return_takes_a_suggestion_the_arrows_chose_and_tab_the_first(cx: &mut TestAppContext) {
+        let (bar, _, cx) = bar(cx);
+        cx.simulate_input("aut");
+        cx.simulate_keystrokes("down up enter");
+        cx.simulate_input("ana");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(filters(&bar, cx).pills, [Filter::new("author", "ana")]);
     }
 
     #[gpui_kit::test]

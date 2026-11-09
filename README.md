@@ -8,6 +8,8 @@ needn't grow its own. It's pinned to the same gpui-kit as the apps (`=0.9.0`); b
 A search box whose filters are pills, from Twisted Pair's Stream filter, made general:
 
 - Type `key:value` (or an alias, or a sigil like `+bug`) and pick from the suggestions; Tab or Return makes a pill.
+  A bare word that could only begin a key (`pr`, which `priority:` starts with) is searched for on Return, unless
+  the arrows chose a suggestion for it; Tab still takes the first.
 - `+ Filter` lists every kind's choices, checked when chosen. Clear empties it.
 - Return reads whatever's left: `key:value` words become pills, the rest is text to search for. A value that isn't
   one of a kind's choices stays typed, with the reason under the box.
@@ -685,16 +687,16 @@ button swaps in your own shell.
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" }
 # With the terminal, which needs Zig 0.17 to build: features = ["terminal"]
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" } # headless
-typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" } # headless
-typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" } # headless
-typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" } # macOS
-typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" } # headless
-typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.0" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
+typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
+typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # macOS
+typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
+typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" }
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

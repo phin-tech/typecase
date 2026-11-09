@@ -3,6 +3,15 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.20.1 — 2026-11-09
+
+### Fixed
+
+- Return in the filter bar searches for a bare word that could begin a kind's key, such as `pr` or `printer` with a
+  `priority` kind, rather than taking the first suggestion and leaving the box waiting for a value. It takes a
+  suggestion the arrows chose, and Tab still takes the first; a value typed after a key's colon is still finished from
+  the suggestions on Return.
+
 ## 0.20.0 — 2026-11-09
 
 ### Added
