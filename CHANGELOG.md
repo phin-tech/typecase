@@ -3,6 +3,21 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.18.0 — 2026-11-08
+
+### Added
+
+- The Agent panel goes on either side, docked or floating, as `AgentSetup::place` (a `Place` of a `Side` and
+  `floating`) says and `AgentPanel::set_place` changes. Floating, it's a sidebar with rounded corners and a shadow
+  over the app's view; `slide_in` and `slide_out` move it in from its side and back, and `AgentEvent::SlidOut` says
+  when it's gone, for the app to stop drawing it. Docked on the left, its border and the edge to drag are on its
+  right.
+
+### Changed
+
+- `AgentSetup` has a `place`, so an app setting one up gives it; `Place::default()` is where it was, docked on the
+  right.
+
 ## 0.17.5 — 2026-11-08
 
 ### Added

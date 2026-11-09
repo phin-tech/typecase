@@ -389,9 +389,14 @@ headless and signed in as they are, so it's paid for as their own use of it is.
 - **Kept between runs**, a JSONL file each, with the agent's session id, so it's shown again and the agent goes on
   where it left off: an ACP agent names its own session, which is kept when it does, and resumed (or loaded) next
   time. New Conversation puts the file aside rather than deleting it.
+- **On either side, docked or floating**, as `AgentSetup::place` says and `set_place` changes: docked, it's a column
+  of the window with a border on its inner edge; floating, a sidebar with rounded corners and a shadow, over the
+  app's view, that `slide_in` brings in from its side and `slide_out` takes away, saying `AgentEvent::SlidOut` once
+  it's gone (at once when docked, or with reduced motion on). The app positions it either way, and the edge to drag
+  is the inner one.
 
 ```rust
-use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Server, Wording};
+use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Place, Server, Side, Wording};
 
 let panel = cx.new(|cx| AgentPanel::new(AgentSetup {
     briefing: Briefing { prompt, server: Server { name: "app".into(), command: binary.clone(),
@@ -406,6 +411,7 @@ let panel = cx.new(|cx| AgentPanel::new(AgentSetup {
         "Ask %{agent} about any Note.", "Answering… ⌘. stops"),
     line_height: 1.75,
     width: None,
+    place: Place { side: Side::Right, floating: true },
 }, window, cx));
 panel.update(cx, |panel, _| panel.look_at(Some("plan.md".into()))); // as the app draws
 ```
@@ -627,12 +633,12 @@ button swaps in your own shell.
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.5" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" }
 # With the terminal, which needs Zig 0.17 to build: features = ["terminal"]
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.5" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.5" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.5" } # headless
-typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.17.5" } # headless
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

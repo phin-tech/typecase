@@ -14,6 +14,11 @@
 //! Pi family's command lines take them. A choice reaches an ACP agent as it runs; Claude Code and the Pi family are
 //! started again with it, going on with their session. What's chosen comes back as [`AgentEvent::Chose`], for the app
 //! to keep and give again through [`AgentSetup::chosen`].
+//!
+//! It sits on either side, as [`Place`] says: docked, as a column of the window beside the app's view, or floating
+//! over it as a sidebar with rounded corners that the app puts in place. Floating, it slides in from its side with
+//! [`AgentPanel::slide_in`] and back out with [`AgentPanel::slide_out`], which says [`AgentEvent::SlidOut`] once it's
+//! gone, for the app to stop drawing it.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -21,7 +26,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
@@ -51,6 +56,36 @@ const RECAP: usize = 20;
 const NARROWEST: f32 = 260.;
 const LEAVES: f32 = 320.;
 
+/// Its own width, in rems, until it's dragged to another.
+const OWN_WIDTH: f32 = 26.;
+
+/// How long sliding in or out takes.
+pub const SLIDE: Duration = Duration::from_millis(220);
+
+/// Which side of the window the panel is on.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    Left,
+    #[default]
+    Right,
+}
+
+/// Where the panel is, and how it's drawn there.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Place {
+    pub side: Side,
+    /// Over the app's view as a sidebar with rounded corners and a shadow, which slides in and out, rather than a
+    /// column of the window with a border on its inner edge. The app positions it either way.
+    pub floating: bool,
+}
+
+/// Which way the panel is sliding, if it's floating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slide {
+    In,
+    Out,
+}
+
 /// Which ACP agent the app's settings name, if any.
 pub type ChooseAcp = Rc<dyn Fn(&App) -> Option<AcpAgent>>;
 
@@ -79,6 +114,8 @@ pub struct AgentSetup {
     pub line_height: f32,
     /// The width it starts at, in points, as it was last dragged to; none for its own, which grows with the text.
     pub width: Option<f32>,
+    /// Which side it's on, and whether it floats; [`AgentPanel::set_place`] changes it.
+    pub place: Place,
 }
 
 /// What the panel says that's about the app, and how its own words are translated.
@@ -138,6 +175,9 @@ pub enum AgentEvent {
     Resized(Option<f32>),
     /// A model or effort was chosen for `agent`, for the app to keep and give again through [`AgentSetup::chosen`].
     Chose { agent: AgentKind, chosen: Chosen },
+    /// It finished sliding out after [`AgentPanel::slide_out`], or was docked and went at once, so the app can stop
+    /// drawing it.
+    SlidOut,
 }
 
 /// What's been said in a conversation, in order.
@@ -225,6 +265,10 @@ pub struct AgentPanel {
     models: HashMap<AgentKind, Vec<String>>,
     /// Whether Pi and Pi in Go, once started, have MCP built in, which says how they reach the app's tools.
     builtin_mcp: HashMap<AgentKind, bool>,
+    place: Place,
+    /// Which way it last slid, and how many slides there have been, so each plays once.
+    slide: Option<(Slide, u64)>,
+    _slid: Option<Task<()>>,
     _input: Subscription,
 }
 
@@ -249,6 +293,7 @@ impl AgentPanel {
                 this.send(text, cx);
             }
         });
+        let place = setup.place;
         AgentPanel {
             input,
             width: setup.width,
@@ -261,8 +306,52 @@ impl AgentPanel {
             chosen: HashMap::new(),
             models: HashMap::new(),
             builtin_mcp: HashMap::new(),
+            place,
+            slide: None,
+            _slid: None,
             _input: typed,
         }
+    }
+
+    /// Moves it to another side, or between docked and floating.
+    pub fn set_place(&mut self, place: Place, cx: &mut Context<Self>) {
+        if self.place != place {
+            self.place = place;
+            cx.notify();
+        }
+    }
+
+    /// Slides it in from its side, if it floats. The app starts drawing it first.
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self._slid = None;
+        let slides = self.slide.map_or(0, |(_, slides)| slides + 1);
+        self.slide = (self.place.floating && !cx.reduce_motion()).then_some((Slide::In, slides));
+        cx.notify();
+    }
+
+    /// Slides it out to its side, if it floats, and then says [`AgentEvent::SlidOut`]; docked, it says so at once.
+    /// Its conversations and their agents stay, for when it's back.
+    pub fn slide_out(&mut self, cx: &mut Context<Self>) {
+        if !self.place.floating || cx.reduce_motion() {
+            self.slide = None;
+            cx.emit(AgentEvent::SlidOut);
+            return cx.notify();
+        }
+        let slides = self.slide.map_or(0, |(_, slides)| slides + 1);
+        self.slide = Some((Slide::Out, slides));
+        self._slid = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLIDE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.slide = None;
+                cx.emit(AgentEvent::SlidOut);
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Where it is, and how it's drawn there.
+    pub fn place(&self) -> Place {
+        self.place
     }
 
     /// Shows the conversation about `topic`, or the one about nothing in particular. The app calls it as it draws,
@@ -896,11 +985,15 @@ impl AgentPanel {
         cx.notify();
     }
 
-    /// Follows a drag of the panel's leading edge, keeping it between its narrowest and what leaves the window room.
+    /// Follows a drag of the panel's inner edge, keeping it between its narrowest and what leaves the window room.
     fn resize(&mut self, event: &DragMoveEvent<Resize>, window: &Window, cx: &mut Context<Self>) {
-        let right = f32::from(event.bounds.right());
+        let pointer = f32::from(event.event.position.x);
         let widest = (f32::from(window.viewport_size().width) - LEAVES).max(NARROWEST);
-        let width = (right - f32::from(event.event.position.x)).clamp(NARROWEST, widest);
+        let width = match self.place.side {
+            Side::Right => f32::from(event.bounds.right()) - pointer,
+            Side::Left => pointer - f32::from(event.bounds.left()),
+        }
+        .clamp(NARROWEST, widest);
         self.width = Some(width);
         cx.emit(AgentEvent::Resized(self.width));
         cx.notify();
@@ -924,7 +1017,7 @@ fn for_the_web(url: &str) -> bool {
 }
 
 impl Render for AgentPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.shown != self.looking_at {
             self.shown = self.looking_at.clone();
             self.scroll.scroll_to_bottom();
@@ -1029,8 +1122,14 @@ impl Render for AgentPanel {
             &[("count", &answering_elsewhere.to_string())],
         );
         let answering = wording.answering.clone();
+        let Place { side, floating } = self.place;
+        // The edge to drag is the one towards the app's view.
+        let inner = match side {
+            Side::Right => HandleEdge::Leading,
+            Side::Left => HandleEdge::Trailing,
+        };
         let edge = resize_handle::<Resize, Resize>("agent-edge", Axis::Horizontal)
-            .inside(HandleEdge::Leading)
+            .inside(inner)
             .on_drag(Resize, |drag, _, _, cx| cx.new(|_| drag.clone()))
             // A double click gives it back its own width.
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
@@ -1040,18 +1139,33 @@ impl Render for AgentPanel {
                     cx.notify();
                 }
             }));
-        v_flex()
+        // How far it travels sliding: its width and a little more, so the shadow goes too.
+        let travel = self
+            .width
+            .unwrap_or(OWN_WIDTH * f32::from(window.rem_size()))
+            + 24.;
+        let slide = self.slide;
+        let panel = v_flex()
             .id("agent")
             .key_context("AgentPanel")
             .relative()
             .h_full()
             .map(|panel| match self.width {
                 Some(width) => panel.w(px(width)),
-                None => panel.w(rems(26.)),
+                None => panel.w(rems(OWN_WIDTH)),
             })
             .flex_none()
-            .border_l_1()
             .border_color(theme.border)
+            .map(|panel| match (floating, side) {
+                (true, _) => panel
+                    .bg(theme.background)
+                    .border_1()
+                    .rounded_lg()
+                    .shadow_lg()
+                    .overflow_hidden(),
+                (false, Side::Right) => panel.border_l_1(),
+                (false, Side::Left) => panel.border_r_1(),
+            })
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<Resize>, window, cx| {
                     this.resize(event, window, cx);
@@ -1133,7 +1247,28 @@ impl Render for AgentPanel {
                     .border_t_1()
                     .border_color(theme.border)
                     .child(Textarea::new(&self.input)),
+            );
+        let Some((way, slides)) = slide else {
+            return panel.into_any_element();
+        };
+        // Towards its side is out of sight.
+        let away = match side {
+            Side::Left => -travel,
+            Side::Right => travel,
+        };
+        panel
+            .with_animation(
+                ("agent-slide", slides as usize),
+                Animation::new(SLIDE).with_easing(ease_out_quint()),
+                move |panel, delta| {
+                    let gone = match way {
+                        Slide::In => 1. - delta,
+                        Slide::Out => delta,
+                    };
+                    panel.left(px(away * gone))
+                },
             )
+            .into_any_element()
     }
 }
 
@@ -1317,6 +1452,7 @@ mod tests {
                     ),
                     line_height: 1.5,
                     width: None,
+                    place: super::Place::default(),
                 };
                 let panel = cx.new(|cx| super::AgentPanel::new(setup, window, cx));
                 cx.subscribe(&panel, move |_, _, event: &super::AgentEvent, _| {
@@ -1330,6 +1466,55 @@ mod tests {
         let panel = kept.borrow_mut().take().unwrap();
         cx.run_until_parked();
         (panel, said, cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_docked_panel_goes_at_once_and_a_floating_one_once_it_has_slid_out(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AgentEvent, Place, SLIDE, Side};
+        let (panel, said, cx) = claude_panel(cx);
+        panel.update(cx, |panel, cx| panel.slide_out(cx));
+        assert_eq!(*said.borrow(), [AgentEvent::SlidOut], "docked");
+        said.borrow_mut().clear();
+
+        let floating = Place {
+            side: Side::Left,
+            floating: true,
+        };
+        panel.update(cx, |panel, cx| {
+            panel.set_place(floating, cx);
+            panel.slide_in(cx);
+            panel.slide_out(cx);
+        });
+        cx.run_until_parked();
+        assert!(said.borrow().is_empty(), "still sliding");
+        cx.executor().advance_clock(SLIDE);
+        cx.run_until_parked();
+        assert_eq!(*said.borrow(), [AgentEvent::SlidOut]);
+        assert_eq!(panel.read_with(cx, |panel, _| panel.place()), floating);
+    }
+
+    #[gpui_kit::test]
+    fn sliding_back_in_keeps_a_floating_panel_that_was_sliding_out(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{Place, SLIDE, Side};
+        let (panel, said, cx) = claude_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.set_place(
+                Place {
+                    side: Side::Right,
+                    floating: true,
+                },
+                cx,
+            );
+            panel.slide_out(cx);
+            panel.slide_in(cx);
+        });
+        cx.executor().advance_clock(SLIDE * 2);
+        cx.run_until_parked();
+        assert!(said.borrow().is_empty());
     }
 
     #[gpui_kit::test]

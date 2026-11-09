@@ -7761,7 +7761,7 @@ dependencies = [
 
 [[package]]
 name = "typecase"
-version = "0.17.5"
+version = "0.18.0"
 dependencies = [
  "futures",
  "gpui-cn-terminal",
@@ -7776,7 +7776,7 @@ dependencies = [
 
 [[package]]
 name = "typecase-agent"
-version = "0.17.5"
+version = "0.18.0"
 dependencies = [
  "agent-client-protocol-schema",
  "serde",
@@ -7785,18 +7785,18 @@ dependencies = [
 
 [[package]]
 name = "typecase-dates"
-version = "0.17.5"
+version = "0.18.0"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "typecase-leader"
-version = "0.17.5"
+version = "0.18.0"
 
 [[package]]
 name = "typecase-query"
-version = "0.17.5"
+version = "0.18.0"
 dependencies = [
  "typecase-dates",
 ]
