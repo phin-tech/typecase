@@ -37,7 +37,9 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use typecase_agent::transcript::{self, Entry};
@@ -77,6 +79,35 @@ pub struct Place {
     /// Over the app's view as a sidebar with rounded corners and a shadow, which slides in and out, rather than a
     /// column of the window with a border on its inner edge. The app positions it either way.
     pub floating: bool,
+}
+
+/// What the header shows to switch to the general conversation and back, while the app shows something. Whichever it
+/// is, [`AgentPanel::switch_general`] does the same for the app's own key.
+#[derive(Clone, Default)]
+pub enum GeneralSwitch {
+    /// Nothing; the app's key is the only way.
+    Hidden,
+    /// A button naming where it goes, with an arrow: the general conversation's name, or back to what the app shows.
+    #[default]
+    Arrows,
+    /// One button named for the general conversation, pressed in while it's on.
+    Toggle,
+    /// The app's own, drawn from where things stand; the panel makes it switch when clicked.
+    Custom(DrawSwitch),
+}
+
+/// How an app draws its own [`GeneralSwitch::Custom`].
+pub type DrawSwitch = Rc<dyn Fn(&Switching, &mut Window, &mut App) -> AnyElement>;
+
+/// Where things stand, for a [`GeneralSwitch::Custom`] to draw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switching {
+    /// On the general conversation now.
+    pub general: bool,
+    /// What the app shows, whose conversation it would be on otherwise.
+    pub topic: String,
+    /// The general conversation's name, as [`Wording::general`] says it.
+    pub general_name: String,
 }
 
 /// Which way the panel is sliding, if it's floating.
@@ -270,6 +301,7 @@ pub struct AgentPanel {
     /// Whether Pi and Pi in Go, once started, have MCP built in, which says how they reach the app's tools.
     builtin_mcp: HashMap<AgentKind, bool>,
     place: Place,
+    general_switch: GeneralSwitch,
     /// Which way it last slid, and how many slides there have been, so each plays once.
     slide: Option<(Slide, u64)>,
     _slid: Option<Task<()>>,
@@ -313,6 +345,7 @@ impl AgentPanel {
             models: HashMap::new(),
             builtin_mcp: HashMap::new(),
             place,
+            general_switch: GeneralSwitch::default(),
             slide: None,
             _slid: None,
             _input: typed,
@@ -380,6 +413,12 @@ impl AgentPanel {
     pub fn switch_general(&mut self, cx: &mut Context<Self>) {
         self.general = !self.general;
         self.look_at(self.app_topic.clone());
+        cx.notify();
+    }
+
+    /// Chooses what the header shows to switch to the general conversation and back.
+    pub fn set_general_switch(&mut self, switch: GeneralSwitch, cx: &mut Context<Self>) {
+        self.general_switch = switch;
         cx.notify();
     }
 
@@ -1011,6 +1050,64 @@ impl AgentPanel {
         cx.notify();
     }
 
+    /// What the header shows to switch conversations, as [`GeneralSwitch`] says.
+    fn general_switch(
+        &self,
+        shown: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let wording = &self.setup.wording;
+        let general = self.general;
+        let toggle = |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.switch_general(cx)
+        };
+        let to_general = wording.say("The conversation about everything", &[]);
+        Some(match &self.general_switch {
+            GeneralSwitch::Hidden => return None,
+            GeneralSwitch::Arrows => {
+                let (label, tooltip, icon) = if general {
+                    (
+                        shown,
+                        wording.say("Back to this one's conversation", &[]),
+                        IconName::ArrowLeft,
+                    )
+                } else {
+                    (wording.general.clone(), to_general, IconName::ArrowRight)
+                };
+                Button::new("agent-switch")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(icon).xsmall())
+                    .label(label)
+                    .tooltip(tooltip)
+                    .on_click(cx.listener(toggle))
+                    .into_any_element()
+            }
+            GeneralSwitch::Toggle => Button::new("agent-switch")
+                .ghost()
+                .xsmall()
+                .selected(general)
+                .label(wording.general.clone())
+                .tooltip(to_general)
+                .on_click(cx.listener(toggle))
+                .into_any_element(),
+            GeneralSwitch::Custom(draw) => {
+                let switching = Switching {
+                    general,
+                    topic: shown,
+                    general_name: wording.general.clone(),
+                };
+                div()
+                    .id("agent-switch")
+                    .cursor_pointer()
+                    .on_click(cx.listener(toggle))
+                    .child(draw(&switching, window, cx))
+                    .into_any_element()
+            }
+        })
+    }
+
     /// Follows a drag of the panel's inner edge, keeping it between its narrowest and what leaves the window room.
     fn resize(&mut self, event: &DragMoveEvent<Resize>, window: &Window, cx: &mut Context<Self>) {
         let pointer = f32::from(event.event.position.x);
@@ -1057,6 +1154,11 @@ impl Render for AgentPanel {
             .filter(|setting| !setting.choices.is_empty())
             .map(|setting| self.menu(setting, shown_agent, cx).into_any_element())
             .collect();
+        // To the general conversation and back, when the app shows something to have one about.
+        let switch = self
+            .app_topic
+            .clone()
+            .and_then(|shown| self.general_switch(shown, window, cx));
         let theme = cx.theme();
         let kind = (self.setup.agent)(cx);
         let label = self.label(kind, cx);
@@ -1068,29 +1170,6 @@ impl Render for AgentPanel {
         let wording = &self.setup.wording;
         let reading = relative(self.setup.line_height);
         let topic = self.looking_at.clone();
-        // To the general conversation and back, when the app shows something to have one about.
-        let switch = self.app_topic.clone().map(|shown| {
-            let (label, tooltip, icon) = if self.general {
-                (
-                    shown,
-                    wording.say("Back to this one's conversation", &[]),
-                    IconName::ArrowLeft,
-                )
-            } else {
-                (
-                    wording.general.clone(),
-                    wording.say("The conversation about everything", &[]),
-                    IconName::ArrowRight,
-                )
-            };
-            Button::new("agent-switch")
-                .ghost()
-                .xsmall()
-                .icon(Icon::new(icon).xsmall())
-                .label(label)
-                .tooltip(tooltip)
-                .on_click(cx.listener(|this, _, _, cx| this.switch_general(cx)))
-        });
         let thread = self.threads.get(&topic);
         let busy = thread.is_some_and(|thread| thread.busy);
         let answering_elsewhere = self
@@ -1585,6 +1664,44 @@ mod tests {
         panel.read_with(cx, |panel, _| {
             assert_eq!(panel.looking_at.as_deref(), Some("notes.md"));
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_app_can_hide_the_switch_or_draw_its_own(cx: &mut gpui_kit::TestAppContext) {
+        use super::{GeneralSwitch, Switching};
+        use gpui_kit::{IntoElement as _, div};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let (panel, _, cx) = claude_panel(cx);
+        let seen: Rc<RefCell<Vec<Switching>>> = Rc::default();
+        let saw = seen.clone();
+        panel.update(cx, |panel, cx| {
+            panel.look_at(Some("plan.md".into()));
+            panel.set_general_switch(
+                GeneralSwitch::Custom(Rc::new(move |switching, _, _| {
+                    saw.borrow_mut().push(switching.clone());
+                    div().into_any_element()
+                })),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let last = seen.borrow().last().cloned().expect("drawn");
+        assert_eq!(
+            last,
+            Switching {
+                general: false,
+                topic: "plan.md".into(),
+                general_name: "All".into()
+            }
+        );
+
+        seen.borrow_mut().clear();
+        panel.update(cx, |panel, cx| {
+            panel.set_general_switch(GeneralSwitch::Hidden, cx)
+        });
+        cx.run_until_parked();
+        assert!(seen.borrow().is_empty(), "hidden draws nothing");
     }
 
     #[gpui_kit::test]

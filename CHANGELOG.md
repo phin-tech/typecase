@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.18.2 — 2026-11-09
+
+### Added
+
+- `AgentPanel::set_general_switch` chooses what the header shows to switch to the general conversation and back:
+  `GeneralSwitch::Arrows` (the default, as 0.18.1 had it), `Toggle`, a button pressed in while it's on, `Hidden`,
+  leaving the app's key, or `Custom`, drawn by the app from a `Switching` and made clickable by the panel.
+
 ## 0.18.1 — 2026-11-09
 
 ### Added
