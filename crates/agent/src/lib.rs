@@ -562,6 +562,55 @@ pub fn about(message: &str, looking_at: Option<&str>) -> String {
     }
 }
 
+/// What `kind` lets be chosen, its model and effort, asked without a conversation, so they can be chosen before one
+/// starts. Claude Code's are what its command line takes, and Pi's need only its list of models; oh-my-pi and an ACP
+/// agent (`acp`, which the app's settings give) are started in `folder`, asked for a session and ended, which takes a
+/// moment, so this is for a thread of its own. `chosen` is shown as current where it's offered.
+pub fn offered(
+    kind: AgentKind,
+    acp: Option<&AcpAgent>,
+    folder: &std::path::Path,
+    search: &str,
+    chosen: &Chosen,
+) -> Result<Vec<Setting>, String> {
+    let find = |name: &str| {
+        path::find(name, search)
+            .ok_or_else(|| format!("{name} isn't installed, or isn't on the PATH"))
+    };
+    let (program, args, env) = match (kind, acp) {
+        (AgentKind::Claude, _) => return Ok(settings::line_settings(kind, &[], chosen)),
+        (AgentKind::Pi | AgentKind::Pig, _) => {
+            let models = path::models(&find(kind.program())?, search);
+            return Ok(settings::line_settings(kind, &models, chosen));
+        }
+        (AgentKind::Acp, None) => return Err("no ACP agent is chosen".to_string()),
+        (AgentKind::Acp, Some(acp)) => (find(&acp.command)?, acp.args.clone(), acp.env.clone()),
+        (AgentKind::Omp, _) => {
+            let briefing = Briefing {
+                prompt: String::new(),
+                server: Server {
+                    name: String::new(),
+                    command: String::new(),
+                    args: vec![],
+                    agent_variable: None,
+                },
+            };
+            let args = kind.arguments(&briefing, &Session::new(), false, chosen);
+            (find(kind.program())?, args, Default::default())
+        }
+    };
+    std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    let mut offered = acp::offered(&program, &args, &env, folder, search)?;
+    for setting in &mut offered {
+        if let Some(value) = chosen.of(setting.kind)
+            && setting.choices.iter().any(|choice| choice.value == value)
+        {
+            setting.current = Some(value.to_string());
+        }
+    }
+    Ok(offered)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AgentKind, Briefing, Chosen, Heard, Server, Session, about};

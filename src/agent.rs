@@ -20,7 +20,7 @@
 //! [`AgentPanel::slide_in`] and back out with [`AgentPanel::slide_out`], which says [`AgentEvent::SlidOut`] once it's
 //! gone, for the app to stop drawing it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -44,6 +44,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use typecase_agent::transcript::{self, Entry};
 use typecase_agent::{Heard, Session, Talk, about, path, settings};
+
+use crate::setting_picker::{SettingPicker, SettingPickerEvent};
 
 pub use typecase_agent::{AcpAgent, AgentKind, Briefing, Chosen, Server, Setting, SettingKind};
 
@@ -265,6 +267,8 @@ struct Thread {
     settings: Vec<Setting>,
     /// Its agent was chosen something it takes only on starting, so it's started again for the next message.
     stale: bool,
+    /// Choices made before its ACP agent started, as `(setting, value)`, sent once the agent says what it offers.
+    pending: Vec<(String, String)>,
 }
 
 /// A conversation's topic, as the app names it, or none for nothing in particular.
@@ -303,6 +307,13 @@ pub struct AgentPanel {
     models: HashMap<AgentKind, Vec<String>>,
     /// Whether Pi and Pi in Go, once started, have MCP built in, which says how they reach the app's tools.
     builtin_mcp: HashMap<AgentKind, bool>,
+    /// What each agent offers, asked before a conversation with it starts, by [`AgentPanel::agent_key`]. An agent that
+    /// couldn't be asked offers nothing, so it isn't asked again and again.
+    offered: HashMap<String, Vec<Setting>>,
+    /// Agents being asked now, by the same key.
+    asking: HashSet<String>,
+    /// The header's picker for each setting shown, by the setting's id.
+    pickers: HashMap<String, (Entity<SettingPicker>, Subscription)>,
     place: Place,
     general_switch: GeneralSwitch,
     /// The agent's name in the header is a menu of the agents to choose from.
@@ -349,6 +360,9 @@ impl AgentPanel {
             chosen: HashMap::new(),
             models: HashMap::new(),
             builtin_mcp: HashMap::new(),
+            offered: HashMap::new(),
+            asking: HashSet::new(),
+            pickers: HashMap::new(),
             place,
             general_switch: GeneralSwitch::default(),
             offer_agents: false,
@@ -427,6 +441,86 @@ impl AgentPanel {
     pub fn offer_agents(&mut self, offer: bool, cx: &mut Context<Self>) {
         self.offer_agents = offer;
         cx.notify();
+    }
+
+    /// What tells one agent's offer from another's: its kind, and an ACP agent's command, which can change.
+    fn agent_key(&self, kind: AgentKind, cx: &App) -> String {
+        match self.acp_agent(kind, cx) {
+            Some(acp) => format!("{kind:?} {} {}", acp.command, acp.args.join(" ")),
+            None => format!("{kind:?}"),
+        }
+    }
+
+    /// Asks `kind` what it offers, off the main thread, if it isn't known: an ACP agent by starting it, Pi and Pi in
+    /// Go for their models. Claude Code's are known already.
+    fn ask_offered(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        let key = self.agent_key(kind, cx);
+        let known = match kind {
+            AgentKind::Claude => true,
+            AgentKind::Pi | AgentKind::Pig => self.models.contains_key(&kind),
+            AgentKind::Omp | AgentKind::Acp => self.offered.contains_key(&key),
+        };
+        // A test's panel never starts the agents installed where it runs.
+        if known || cfg!(test) || !self.asking.insert(key.clone()) {
+            return;
+        }
+        let acp = self.acp_agent(kind, cx);
+        let folder = self.setup.folder.clone();
+        let chosen = self.chosen_for(kind, cx);
+        let asked = cx.background_spawn(async move {
+            let search = path::search_path(&folder.join("bin"));
+            if !kind.speaks_acp() {
+                let models = path::find(kind.program(), &search)
+                    .map(|program| path::models(&program, &search))
+                    .unwrap_or_default();
+                return Err(models);
+            }
+            Ok(
+                typecase_agent::offered(kind, acp.as_ref(), &folder, &search, &chosen)
+                    .unwrap_or_default(),
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let asked = asked.await;
+            let _ = this.update(cx, |this, cx| {
+                this.asking.remove(&key);
+                match asked {
+                    Ok(offered) => {
+                        this.offered.insert(key, offered);
+                    }
+                    Err(models) => {
+                        this.models.entry(kind).or_insert(models);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The header's picker for `setting`, made again when the agent's offer changes.
+    fn picker(
+        &mut self,
+        setting: Setting,
+        kind: AgentKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SettingPicker> {
+        if let Some((picker, _)) = self.pickers.get(&setting.id)
+            && picker.read(cx).setting() == &setting
+        {
+            return picker.clone();
+        }
+        // An ACP agent says its own choice; the others can be left to theirs.
+        let own = (!kind.speaks_acp()).then(|| self.setup.wording.say("Default", &[]));
+        let picker = cx.new(|cx| SettingPicker::new(setting.clone(), own, window, cx));
+        let chose = cx.subscribe(&picker, move |this, _, event: &SettingPickerEvent, cx| {
+            let SettingPickerEvent::Chose(value) = event;
+            this.choose(&setting, value.clone(), cx);
+        });
+        let id = picker.read(cx).setting().id.clone();
+        self.pickers.insert(id, (picker.clone(), chose));
+        picker
     }
 
     /// The agent's name in the header, as a menu of the agents if they're offered.
@@ -581,7 +675,7 @@ impl AgentPanel {
     /// and the Pi family's command lines take.
     fn settings(&self, kind: AgentKind, cx: &App) -> Vec<Setting> {
         if kind.speaks_acp() {
-            return self
+            let running = self
                 .threads
                 .get(&self.looking_at)
                 .filter(|thread| {
@@ -591,7 +685,36 @@ impl AgentPanel {
                         .is_some_and(|running| running.kind == kind)
                 })
                 .map(|thread| thread.settings.clone())
+                .filter(|settings| !settings.is_empty());
+            if let Some(settings) = running {
+                return settings;
+            }
+            // Before it starts, what it said it offers when asked, with what's chosen for it now.
+            let chosen = self.chosen_for(kind, cx);
+            let pending = self
+                .threads
+                .get(&self.looking_at)
+                .map(|thread| thread.pending.clone())
                 .unwrap_or_default();
+            let mut offered = self
+                .offered
+                .get(&self.agent_key(kind, cx))
+                .cloned()
+                .unwrap_or_default();
+            for setting in &mut offered {
+                let wanted = pending
+                    .iter()
+                    .rev()
+                    .find(|(id, _)| *id == setting.id)
+                    .map(|(_, value)| value.as_str())
+                    .or_else(|| chosen.of(setting.kind));
+                if let Some(value) = wanted
+                    && setting.choices.iter().any(|choice| choice.value == value)
+                {
+                    setting.current = Some(value.to_string());
+                }
+            }
+            return offered;
         }
         let models = self.models.get(&kind).cloned().unwrap_or_default();
         settings::line_settings(kind, &models, &self.chosen_for(kind, cx))
@@ -626,63 +749,15 @@ impl AgentPanel {
             }
             // Taken on starting.
             None if !kind.speaks_acp() => thread.stale = true,
-            None => {}
+            // Sent once it's started and said what it offers, since a conversation it goes on with keeps its own.
+            None => {
+                if let Some(value) = value {
+                    thread.pending.retain(|(id, _)| *id != setting.id);
+                    thread.pending.push((setting.id.clone(), value));
+                }
+            }
         }
         cx.notify();
-    }
-
-    /// A menu of `setting`'s choices, named for the one chosen. Claude Code and the Pi family have their own model and
-    /// effort too, until one's chosen, and can go back to it.
-    fn menu(
-        &self,
-        setting: Setting,
-        kind: AgentKind,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let view = cx.entity();
-        let own = self.setup.wording.say("Default", &[]);
-        let current = setting.current.clone();
-        let shown = current
-            .as_ref()
-            .map(|value| {
-                setting
-                    .choices
-                    .iter()
-                    .find(|choice| &choice.value == value)
-                    .map_or_else(|| value.clone(), |choice| choice.name.clone())
-            })
-            .unwrap_or_else(|| own.clone());
-        let can_be_own = !kind.speaks_acp();
-        Button::new(SharedString::from(format!("agent-setting-{}", setting.id)))
-            .ghost()
-            .xsmall()
-            .label(format!("{}: {shown}", setting.name))
-            .dropdown_menu(move |mut menu: PopupMenu, _, _| {
-                menu = menu.scrollable(true).max_h(px(360.));
-                if can_be_own {
-                    let (view, setting) = (view.clone(), setting.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(own.clone())
-                            .checked(current.is_none())
-                            .on_click(move |_, _, cx| {
-                                view.update(cx, |this, cx| this.choose(&setting, None, cx));
-                            }),
-                    );
-                }
-                for choice in &setting.choices {
-                    let (view, chosen, value) =
-                        (view.clone(), setting.clone(), choice.value.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(choice.name.clone())
-                            .checked(current.as_deref() == Some(choice.value.as_str()))
-                            .on_click(move |_, _, cx| {
-                                let value = value.clone();
-                                view.update(cx, |this, cx| this.choose(&chosen, Some(value), cx));
-                            }),
-                    );
-                }
-                menu
-            })
     }
 
     /// What the header's info icon says: how `kind`, called `label`, reaches the app's tools.
@@ -1046,7 +1121,21 @@ impl AgentPanel {
                     }
                     thread.session = Some((kind, Session { id, begun: true }));
                 }
-                Heard::Settings(settings) => thread.settings = settings,
+                Heard::Settings(settings) => {
+                    thread.settings = settings;
+                    for (id, value) in std::mem::take(&mut thread.pending) {
+                        let offered = thread.settings.iter().any(|setting| {
+                            setting.id == id
+                                && setting.choices.iter().any(|choice| choice.value == value)
+                        });
+                        let line = (thread.running.as_mut())
+                            .filter(|_| offered)
+                            .and_then(|running| running.talk.choose(&id, &value));
+                        if let Some(line) = line {
+                            let _ = write(thread, &line);
+                        }
+                    }
+                }
             }
         }
         let next = (!thread.busy).then(|| thread.waiting.pop_front()).flatten();
@@ -1190,12 +1279,21 @@ impl Render for AgentPanel {
         }
         let panel = cx.entity().downgrade();
         let shown_agent = (self.setup.agent)(cx);
-        let menus: Vec<AnyElement> = self
+        self.ask_offered(shown_agent, cx);
+        let shown: Vec<Setting> = self
             .settings(shown_agent, cx)
             .into_iter()
             .filter(|setting| matches!(setting.kind, SettingKind::Model | SettingKind::Effort))
             .filter(|setting| !setting.choices.is_empty())
-            .map(|setting| self.menu(setting, shown_agent, cx).into_any_element())
+            .collect();
+        let ids: HashSet<String> = shown.iter().map(|setting| setting.id.clone()).collect();
+        self.pickers.retain(|id, _| ids.contains(id));
+        let menus: Vec<AnyElement> = shown
+            .into_iter()
+            .map(|setting| {
+                self.picker(setting, shown_agent, window, cx)
+                    .into_any_element()
+            })
             .collect();
         // To the general conversation and back, when the app shows something to have one about.
         let switch = self
@@ -1586,6 +1684,18 @@ mod tests {
         std::rc::Rc<std::cell::RefCell<Vec<super::AgentEvent>>>,
         &mut gpui_kit::VisualTestContext,
     ) {
+        panel_for(super::AgentKind::Claude, cx)
+    }
+
+    /// A panel for `kind`, in a window, with what it says.
+    fn panel_for(
+        kind: super::AgentKind,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<super::AgentPanel>,
+        std::rc::Rc<std::cell::RefCell<Vec<super::AgentEvent>>>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
         use gpui_kit::AppContext as _;
         use std::rc::Rc;
         cx.update(gpui_kit::init);
@@ -1610,7 +1720,7 @@ mod tests {
                     command: None,
                     folder,
                     conversations: None,
-                    agent: Rc::new(|_| super::AgentKind::Claude),
+                    agent: Rc::new(move |_| kind),
                     acp: None,
                     chosen: Some(Rc::new(|_, _| super::Chosen {
                         model: Some("sonnet".into()),
@@ -1761,6 +1871,45 @@ mod tests {
         assert_eq!(*said.borrow(), [AgentEvent::ChoseAgent(AgentKind::Pi)]);
         let label = panel.read_with(cx, |panel, cx| panel.label(AgentKind::Acp, cx));
         assert_eq!(label, "ACP agent", "by its kind while the app names none");
+    }
+
+    #[gpui_kit::test]
+    fn a_choice_before_an_acp_agent_starts_is_shown_and_kept_for_its_start(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AgentKind, Setting, SettingKind};
+        use typecase_agent::Choice;
+        let (panel, _, cx) = panel_for(AgentKind::Omp, cx);
+        let choice = |value: &str| Choice {
+            value: value.into(),
+            name: value.into(),
+            description: None,
+            provider: None,
+        };
+        let model = Setting {
+            id: "model".into(),
+            name: "Model".into(),
+            kind: SettingKind::Model,
+            current: Some("a/one".into()),
+            choices: vec![choice("a/one"), choice("b/two")],
+        };
+        panel.update(cx, |panel, cx| {
+            let key = panel.agent_key(AgentKind::Omp, cx);
+            panel.asking.clear();
+            panel.offered.insert(key, vec![model.clone()]);
+            panel.look_at(Some("plan.md".into()));
+            panel.choose(&model, Some("b/two".into()), cx);
+        });
+        panel.read_with(cx, |panel, cx| {
+            let shown = panel.settings(AgentKind::Omp, cx);
+            assert_eq!(
+                shown[0].current.as_deref(),
+                Some("b/two"),
+                "before it starts"
+            );
+            let thread = &panel.threads[&Some("plan.md".to_string())];
+            assert_eq!(thread.pending, [("model".to_string(), "b/two".to_string())]);
+        });
     }
 
     #[gpui_kit::test]

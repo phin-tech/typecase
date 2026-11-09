@@ -3,6 +3,24 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.19.0 — 2026-11-09
+
+### Added
+
+- `typecase_agent::offered` asks an agent what it lets be chosen without a conversation: an ACP agent (and oh-my-pi)
+  is started, given a session with no servers, read and ended, closing the session where it can. Pi's models are
+  listed, and Claude Code's are known. `acp::offered` is the ACP part on its own.
+- `setting_picker::SettingPicker`: a pop-up for one of an agent's settings, with a search box that matches a
+  choice's name, value or provider, and the provider beside each choice. The Agent panel's header uses it.
+- The Agent panel asks its agent what it offers as it's shown, so the model and effort can be chosen before the
+  first message. A choice made before the agent starts is sent once it says what it offers, even to a conversation
+  it goes on with.
+- `examples/offered.rs` prints what an installed agent offers.
+
+### Changed
+
+- `Choice` has a `provider`, from a `provider/model` value or the group the agent put it in.
+
 ## 0.18.3 — 2026-11-09
 
 ### Added

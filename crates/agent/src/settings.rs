@@ -44,6 +44,15 @@ pub struct Choice {
     pub value: String,
     pub name: String,
     pub description: Option<String>,
+    /// Whose it is, for a model: `fireworks`, `openai-codex`. Taken from a `provider/model` value, or else the
+    /// group the agent put it in; none when neither says.
+    pub provider: Option<String>,
+}
+
+/// The provider a `provider/model` value names, if it does.
+fn provider_of(value: &str) -> Option<String> {
+    let (provider, model) = value.split_once('/')?;
+    (!provider.is_empty() && !model.is_empty()).then(|| provider.to_string())
 }
 
 /// What the person chose for an agent: kept by the app, and given to each conversation with it.
@@ -101,7 +110,18 @@ pub fn from_config_options(options: &Value) -> Vec<Setting> {
             for choice in option["options"].as_array().into_iter().flatten() {
                 match choice.get("options") {
                     Some(group) => {
-                        choices.extend(group.as_array().into_iter().flatten().filter_map(choice_of))
+                        let named = choice["name"].as_str().map(str::to_string);
+                        choices.extend(
+                            group
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(choice_of)
+                                .map(|choice| Choice {
+                                    provider: choice.provider.or_else(|| named.clone()),
+                                    ..choice
+                                }),
+                        )
                     }
                     None => choices.extend(choice_of(choice)),
                 }
@@ -122,6 +142,7 @@ fn choice_of(choice: &Value) -> Option<Choice> {
     Some(Choice {
         name: choice["name"].as_str().unwrap_or(&value).to_string(),
         description: choice["description"].as_str().map(str::to_string),
+        provider: provider_of(&value),
         value,
     })
 }
@@ -137,6 +158,7 @@ pub fn line_settings(kind: AgentKind, models: &[String], chosen: &Chosen) -> Vec
                 value: value.to_string(),
                 name: name.to_string(),
                 description: None,
+                provider: None,
             })
             .collect()
     };
@@ -179,8 +201,12 @@ pub fn line_settings(kind: AgentKind, models: &[String], chosen: &Chosen) -> Vec
                 let models = models
                     .iter()
                     .map(|model| Choice {
+                        // Pi lists `provider/model`; the provider is said beside it.
+                        name: model
+                            .split_once('/')
+                            .map_or_else(|| model.clone(), |(_, name)| name.to_string()),
+                        provider: provider_of(model),
                         value: model.clone(),
-                        name: model.clone(),
                         description: None,
                     })
                     .collect();
@@ -252,6 +278,12 @@ mod tests {
             settings[2].choices[0].value, "opencode/big-pickle",
             "from its group"
         );
+        assert_eq!(
+            settings[2].choices[0].provider.as_deref(),
+            Some("opencode"),
+            "from its value, before its group's name"
+        );
+        assert_eq!(settings[1].choices[0].provider, None);
     }
 
     #[test]

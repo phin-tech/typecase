@@ -403,6 +403,11 @@ headless and signed in as they are, so it's paid for as their own use of it is.
 - **The agent chosen in the header**, with `offer_agents(true)`: the agent's name becomes a menu of them all, an
   ACP agent by the name the app's settings give it, and choosing one says `AgentEvent::ChoseAgent` for the app to
   keep, so `AgentSetup::agent` gives it from the next message on.
+- **Model and effort before the first message**: the panel asks the agent what it offers as it's shown, off the
+  main thread (`typecase_agent::offered`, which starts an ACP agent, begins a session, reads its options and ends it),
+  so its menus are there to choose from at once. A choice made before the agent starts is sent as it does, even to a
+  conversation it goes on with. The menus are `setting_picker::SettingPicker`s, searchable by name, value or
+  provider, each choice with its provider beside it (`Choice::provider`); an app can show the same in its settings.
 
 ```rust
 use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Place, Server, Side, Wording};
@@ -642,12 +647,12 @@ button swaps in your own shell.
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.3" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.19.0" }
 # With the terminal, which needs Zig 0.17 to build: features = ["terminal"]
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.3" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.3" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.3" } # headless
-typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.3" } # headless
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.19.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.19.0" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.19.0" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.19.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

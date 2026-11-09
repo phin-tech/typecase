@@ -50,6 +50,7 @@ pub mod quick_add;
 pub mod relative_time;
 pub mod repeat_prompt;
 pub mod saved_searches;
+pub mod setting_picker;
 pub mod settings;
 #[cfg(feature = "terminal")]
 pub mod terminal;

@@ -694,9 +694,149 @@ fn why(error: &Value) -> String {
     }
 }
 
+/// How long an agent has to say what it offers before it's given up on: long enough for one installed by `npx` to
+/// start.
+const ASKING: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// What the ACP agent `program` lets be chosen, asked by starting it in `cwd`, beginning a session with no servers,
+/// reading the session's options and ending it (closing the session first where it can be, so none is left behind).
+/// It blocks while the agent starts.
+pub fn offered(
+    program: &std::path::Path,
+    args: &[String],
+    env: &std::collections::BTreeMap<String, String>,
+    cwd: &std::path::Path,
+    search: &str,
+) -> Result<Vec<Setting>, String> {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::{Command, Stdio};
+    let named = program.display().to_string();
+    let mut child = Command::new(program)
+        .args(args)
+        .envs(env)
+        .env("PATH", search)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("{named}: {error}"))?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        return Err(format!("{named} has no pipes"));
+    };
+    let (lines, heard) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if lines.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = std::time::Instant::now() + ASKING;
+    let mut ask = |id: u64, method: &str, params: Value| -> Result<Value, String> {
+        let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        writeln!(stdin, "{line}")
+            .and_then(|()| stdin.flush())
+            .map_err(|error| format!("{named}: {error}"))?;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let line = heard
+                .recv_timeout(left)
+                .map_err(|_| format!("{named} didn't say what it offers in time"))?;
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            // Its own requests and notifications on the way aren't the answer.
+            if message["id"] != json!(id) || message.get("method").is_some() {
+                continue;
+            }
+            if let Some(error) = message.get("error") {
+                return Err(format!(
+                    "{named}: {}",
+                    error["message"].as_str().unwrap_or("refused")
+                ));
+            }
+            return Ok(message["result"].clone());
+        }
+    };
+    let asked = (|| {
+        let started = ask(
+            1,
+            "initialize",
+            json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+        )?;
+        let session = ask(
+            2,
+            "session/new",
+            json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] }),
+        )?;
+        let offered = settings::from_config_options(&session["configOptions"]);
+        let closes = started["agentCapabilities"]["sessionCapabilities"]
+            .get("close")
+            .is_some();
+        if closes && let Some(id) = session["sessionId"].as_str() {
+            let _ = ask(3, "session/close", json!({ "sessionId": id }));
+        }
+        Ok(offered)
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    asked
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
+
+    #[test]
+    fn an_agent_is_asked_what_it_offers_and_its_session_closed() {
+        let folder = std::env::temp_dir().join(format!("typecase-offered-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let log = folder.join("asked");
+        // An agent that answers in turn and notes what it was asked.
+        let agent = folder.join("agent.py");
+        std::fs::write(
+            &agent,
+            format!(
+                r#"import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    open({log:?}, "a").write(m["method"] + "\n")
+    r = {{}}
+    if m["method"] == "initialize":
+        r = {{"protocolVersion": 1, "agentCapabilities": {{"sessionCapabilities": {{"close": {{}}}}}}}}
+        print(json.dumps({{"jsonrpc": "2.0", "method": "note", "params": {{}}}}), flush=True)
+    if m["method"] == "session/new":
+        r = {{"sessionId": "s1", "configOptions": [{{"id": "model", "name": "Model", "category": "model", "type": "select",
+             "currentValue": "fireworks/ember-1", "options": [{{"value": "fireworks/ember-1", "name": "Ember-1"}},
+             {{"value": "openai/gpt-6", "name": "GPT-6"}}]}}]}}
+    print(json.dumps({{"jsonrpc": "2.0", "id": m["id"], "result": r}}), flush=True)
+"#,
+                log = log.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let search = std::env::var("PATH").unwrap_or_default();
+        let python =
+            crate::path::find("python3", &search).expect("python3 to stand in for an agent");
+        let offered = super::offered(
+            &python,
+            &[agent.to_string_lossy().into_owned()],
+            &Default::default(),
+            &folder,
+            &search,
+        )
+        .unwrap();
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].current.as_deref(), Some("fireworks/ember-1"));
+        assert_eq!(offered[0].choices[1].provider.as_deref(), Some("openai"));
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "initialize\nsession/new\nsession/close\n"
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     use super::Acp;
     use crate::Chosen;
