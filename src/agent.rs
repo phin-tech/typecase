@@ -206,6 +206,9 @@ pub enum AgentEvent {
     Resized(Option<f32>),
     /// A model or effort was chosen for `agent`, for the app to keep and give again through [`AgentSetup::chosen`].
     Chose { agent: AgentKind, chosen: Chosen },
+    /// An agent was chosen from the header's menu, which [`AgentPanel::offer_agents`] shows, for the app to keep, so
+    /// [`AgentSetup::agent`] gives it from the next message on.
+    ChoseAgent(AgentKind),
     /// It finished sliding out after [`AgentPanel::slide_out`], or was docked and went at once, so the app can stop
     /// drawing it.
     SlidOut,
@@ -302,6 +305,8 @@ pub struct AgentPanel {
     builtin_mcp: HashMap<AgentKind, bool>,
     place: Place,
     general_switch: GeneralSwitch,
+    /// The agent's name in the header is a menu of the agents to choose from.
+    offer_agents: bool,
     /// Which way it last slid, and how many slides there have been, so each plays once.
     slide: Option<(Slide, u64)>,
     _slid: Option<Task<()>>,
@@ -346,6 +351,7 @@ impl AgentPanel {
             builtin_mcp: HashMap::new(),
             place,
             general_switch: GeneralSwitch::default(),
+            offer_agents: false,
             slide: None,
             _slid: None,
             _input: typed,
@@ -414,6 +420,43 @@ impl AgentPanel {
         self.general = !self.general;
         self.look_at(self.app_topic.clone());
         cx.notify();
+    }
+
+    /// Makes the agent's name in the header a menu of the agents, so one can be chosen there. Choosing says
+    /// [`AgentEvent::ChoseAgent`], and the app keeps it. An ACP agent is offered by the name the app's settings give it.
+    pub fn offer_agents(&mut self, offer: bool, cx: &mut Context<Self>) {
+        self.offer_agents = offer;
+        cx.notify();
+    }
+
+    /// The agent's name in the header, as a menu of the agents if they're offered.
+    fn agent_name(&self, kind: AgentKind, label: String, cx: &mut Context<Self>) -> AnyElement {
+        if !self.offer_agents {
+            return label.into_any_element();
+        }
+        let view = cx.entity();
+        let names: Vec<(AgentKind, String)> = AgentKind::ALL
+            .iter()
+            .map(|&each| (each, self.label(each, cx)))
+            .collect();
+        Button::new("agent-kind")
+            .ghost()
+            .xsmall()
+            .label(label)
+            .dropdown_menu(move |mut menu: PopupMenu, _, _| {
+                for (each, name) in &names {
+                    let (view, each) = (view.clone(), *each);
+                    menu = menu.item(
+                        PopupMenuItem::new(name.clone())
+                            .checked(each == kind)
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |_, cx| cx.emit(AgentEvent::ChoseAgent(each)));
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
     }
 
     /// Chooses what the header shows to switch to the general conversation and back.
@@ -1159,9 +1202,10 @@ impl Render for AgentPanel {
             .app_topic
             .clone()
             .and_then(|shown| self.general_switch(shown, window, cx));
-        let theme = cx.theme();
         let kind = (self.setup.agent)(cx);
         let label = self.label(kind, cx);
+        let agent_name = self.agent_name(kind, label.clone(), cx);
+        let theme = cx.theme();
         let connection = self.connection_said(kind, &label);
         let connection_title = self
             .setup
@@ -1318,7 +1362,7 @@ impl Render for AgentPanel {
                                     .text_color(theme.foreground)
                                     .child(title),
                             )
-                            .child(label)
+                            .child(agent_name)
                             .children(switch)
                             .child(
                                 div()
@@ -1702,6 +1746,21 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(seen.borrow().is_empty(), "hidden draws nothing");
+    }
+
+    #[gpui_kit::test]
+    fn an_agent_chosen_from_the_header_is_said_for_the_app_to_keep(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AgentEvent, AgentKind};
+        let (panel, said, cx) = claude_panel(cx);
+        panel.update(cx, |panel, cx| panel.offer_agents(true, cx));
+        cx.run_until_parked();
+        // The menu's item says this when clicked.
+        panel.update(cx, |_, cx| cx.emit(AgentEvent::ChoseAgent(AgentKind::Pi)));
+        assert_eq!(*said.borrow(), [AgentEvent::ChoseAgent(AgentKind::Pi)]);
+        let label = panel.read_with(cx, |panel, cx| panel.label(AgentKind::Acp, cx));
+        assert_eq!(label, "ACP agent", "by its kind while the app names none");
     }
 
     #[gpui_kit::test]

@@ -3,6 +3,17 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.18.3 — 2026-11-09
+
+### Added
+
+- `AgentPanel::offer_agents` makes the agent's name in the header a menu of the agents, and choosing one says
+  `AgentEvent::ChoseAgent` for the app to keep. It's off unless asked for.
+
+### Changed
+
+- `AgentEvent` has `ChoseAgent`, so an app matching on it gives it a case.
+
 ## 0.18.2 — 2026-11-09
 
 ### Added
