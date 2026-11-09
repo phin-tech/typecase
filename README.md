@@ -394,6 +394,9 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   app's view, that `slide_in` brings in from its side and `slide_out` takes away, saying `AgentEvent::SlidOut` once
   it's gone (at once when docked, or with reduced motion on). The app positions it either way, and the edge to drag
   is the inner one.
+- **A button to the general conversation** in the header, while the app shows something, and back again;
+  `switch_general` does the same for the app's own key, and `on_general` says which is showing. The general one
+  stays until switched back, whatever the app shows meanwhile.
 
 ```rust
 use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Place, Server, Side, Wording};
@@ -633,12 +636,12 @@ button swaps in your own shell.
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.1" }
 # With the terminal, which needs Zig 0.17 to build: features = ["terminal"]
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" } # headless
-typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.0" } # headless
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.1" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.1" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.1" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.18.1" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

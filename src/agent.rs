@@ -253,6 +253,10 @@ pub struct AgentPanel {
     threads: HashMap<Topic, Thread>,
     /// What the app is showing, whose conversation shows.
     looking_at: Topic,
+    /// What the app said it's showing, which the conversation is about unless `general` is on.
+    app_topic: Topic,
+    /// On the conversation about nothing in particular while the app shows something, until switched back.
+    general: bool,
     /// The conversation shown last, to scroll to the end of one on moving to it.
     shown: Topic,
     /// Counts messages sent and agents started, to order conversations by use and tell starts apart.
@@ -300,6 +304,8 @@ impl AgentPanel {
             setup,
             threads: HashMap::new(),
             looking_at: None,
+            app_topic: None,
+            general: false,
             shown: None,
             clock: 0,
             scroll: ScrollHandle::new(),
@@ -356,10 +362,30 @@ impl AgentPanel {
 
     /// Shows the conversation about `topic`, or the one about nothing in particular. The app calls it as it draws,
     /// so it doesn't ask to be drawn again.
+    /// While [`AgentPanel::switch_general`] has it on the general conversation, that one shows instead.
     pub fn look_at(&mut self, topic: Option<String>) {
+        self.app_topic = topic;
+        let topic = if self.general {
+            None
+        } else {
+            self.app_topic.clone()
+        };
         // Read now, so what was said before shows.
         self.thread(&topic);
         self.looking_at = topic;
+    }
+
+    /// Switches between the conversation about what the app shows and the one about nothing in particular, as the
+    /// button in the header does. The general one stays until switched back, whatever the app shows meanwhile.
+    pub fn switch_general(&mut self, cx: &mut Context<Self>) {
+        self.general = !self.general;
+        self.look_at(self.app_topic.clone());
+        cx.notify();
+    }
+
+    /// Whether it's on the general conversation by [`AgentPanel::switch_general`].
+    pub fn on_general(&self) -> bool {
+        self.general
     }
 
     /// Starts a message with `text`, for you to finish.
@@ -1042,6 +1068,29 @@ impl Render for AgentPanel {
         let wording = &self.setup.wording;
         let reading = relative(self.setup.line_height);
         let topic = self.looking_at.clone();
+        // To the general conversation and back, when the app shows something to have one about.
+        let switch = self.app_topic.clone().map(|shown| {
+            let (label, tooltip, icon) = if self.general {
+                (
+                    shown,
+                    wording.say("Back to this one's conversation", &[]),
+                    IconName::ArrowLeft,
+                )
+            } else {
+                (
+                    wording.general.clone(),
+                    wording.say("The conversation about everything", &[]),
+                    IconName::ArrowRight,
+                )
+            };
+            Button::new("agent-switch")
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(icon).xsmall())
+                .label(label)
+                .tooltip(tooltip)
+                .on_click(cx.listener(|this, _, _, cx| this.switch_general(cx)))
+        });
         let thread = self.threads.get(&topic);
         let busy = thread.is_some_and(|thread| thread.busy);
         let answering_elsewhere = self
@@ -1191,6 +1240,7 @@ impl Render for AgentPanel {
                                     .child(title),
                             )
                             .child(label)
+                            .children(switch)
                             .child(
                                 div()
                                     .id("agent-connection")
@@ -1515,6 +1565,26 @@ mod tests {
         cx.executor().advance_clock(SLIDE * 2);
         cx.run_until_parked();
         assert!(said.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn the_general_conversation_is_switched_to_and_back_whatever_the_app_shows(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (panel, _, cx) = claude_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.look_at(Some("plan.md".into()));
+            panel.switch_general(cx);
+            panel.look_at(Some("notes.md".into()));
+        });
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.on_general());
+            assert_eq!(panel.looking_at, None, "stays general as the app moves on");
+        });
+        panel.update(cx, |panel, cx| panel.switch_general(cx));
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.looking_at.as_deref(), Some("notes.md"));
+        });
     }
 
     #[gpui_kit::test]

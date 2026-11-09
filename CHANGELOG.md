@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.18.1 — 2026-11-09
+
+### Added
+
+- A button in the Agent panel's header switches to the conversation about nothing in particular while the app
+  shows something, and back; `AgentPanel::switch_general` does the same for an app's key, and `on_general` says
+  which is showing. The general one stays until switched back, whatever the app shows meanwhile.
+
 ## 0.18.0 — 2026-11-08
 
 ### Added
