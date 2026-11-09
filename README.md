@@ -104,6 +104,44 @@ let panel = leader.menu().map(|menu| which_key(&menu, Placement::Bottom, cx));
 `Binding::action_names` lists every action, so an app can test that it handles each one. `Binding::entries` lists
 them with the keys that reach each one and the groups it's in, which the palette and the help sheet use.
 
+## Keyboard list
+
+`typecase-list` keeps which rows of a list are chosen, with no UI dependency: the app keeps its rows and draws them,
+and gives the `Selection` the rows' keys, in the order shown, whenever it asks. Keys are ids, never positions, so a
+refresh that reorders the list leaves the cursor where it was, and `reconcile` drops what's gone.
+
+- `step`, `top`, `bottom` and `go_to` move the cursor, stopping at the ends, and say where it landed for scrolling to.
+- `toggle_range` (`V`) starts a range at the cursor, which grows as it moves; ending it keeps its rows chosen.
+- `toggle` (`v`) picks or unpicks the cursor's row. Ranges and picked rows combine.
+- `chosen` is what an action applies to, in the order shown: the cursor's row alone, with nothing chosen.
+  `is_chosen` says which rows to draw as chosen, and `count` what a status bar says. `clear` is `esc`.
+
+```rust
+use typecase_list::Selection;
+
+let keys: Vec<_> = self.rows.iter().map(|row| row.id.clone()).collect();
+self.selection.reconcile(&keys); // after a refresh
+if let Some(at) = self.selection.step(&keys, 1) {
+    self.scroll.scroll_to_item(at);
+}
+for id in self.selection.chosen(&keys) { /* … */ }
+```
+
+## Keychain
+
+`typecase-keychain` keeps an app's secrets in the macOS Keychain, as generic passwords under the app's service:
+`Keychain::new("Red Pen")`, then `save(account, secret)`, `get(account)` and `remove(account)`. What's saved is
+trimmed, since a pasted key often brings a newline. Nothing else of the app's need ever hold a token.
+
+## Modal editor
+
+`typecase-modal-editor` is a Vim-style editor for GPUI apps: gpui-kit's editor driven by `typecase-vim`, a headless
+modal layer (keys, keymaps with Vim and Helix presets, motions, text objects, `:` commands and a leader) over any
+buffer. Neither knows a file format: languages come through the kit's hooks, and a key or `:` command the layer
+doesn't handle reaches the app by name. It uses what Typecase's patched gpui-base adds (folding by line, relative
+line numbers, indents shown but not written), so an app takes the patch from the same tag. Moved from Microfiche,
+whose editor it is.
+
 ## Command palette
 
 A ⌘K card of the app's commands, from Microfiche's pickers, made general. Type a few letters of a name, in order, and

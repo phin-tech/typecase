@@ -1,0 +1,10 @@
+[package]
+name = "typecase-list"
+description = "A keyboard list's selection, with no UI dependency: a cursor that stays on the same item as the list changes, Vim-style ranges and items picked one at a time."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true

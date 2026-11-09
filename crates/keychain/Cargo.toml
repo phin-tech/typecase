@@ -1,0 +1,13 @@
+[package]
+name = "typecase-keychain"
+description = "An app's secrets in the macOS Keychain, by service and account: API keys and tokens pasted into Settings, never in a file."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+security-framework = "3"

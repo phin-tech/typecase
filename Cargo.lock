@@ -2373,7 +2373,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "regex",
- "ropey",
+ "ropey 2.0.0-beta.1",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -2430,7 +2430,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "resvg 0.45.1",
- "ropey",
+ "ropey 2.0.0-beta.1",
  "rust-i18n",
  "schemars 1.2.3",
  "serde",
@@ -6331,6 +6331,16 @@ dependencies = [
 
 [[package]]
 name = "ropey"
+version = "1.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93411e420bcd1a75ddd1dc3caf18c23155eda2c090631a85af21ba19e97093b5"
+dependencies = [
+ "smallvec",
+ "str_indices",
+]
+
+[[package]]
+name = "ropey"
 version = "2.0.0-beta.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4045a00dc327d084a2bbf126976e14125b54f23bd30511d45b842eba76c52d74"
@@ -7791,14 +7801,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "typecase-keychain"
+version = "0.19.1"
+dependencies = [
+ "security-framework",
+]
+
+[[package]]
 name = "typecase-leader"
 version = "0.19.1"
+
+[[package]]
+name = "typecase-list"
+version = "0.19.1"
+
+[[package]]
+name = "typecase-modal-editor"
+version = "0.19.1"
+dependencies = [
+ "gpui-kit",
+ "typecase-vim",
+]
 
 [[package]]
 name = "typecase-query"
 version = "0.19.1"
 dependencies = [
  "typecase-dates",
+]
+
+[[package]]
+name = "typecase-vim"
+version = "0.19.1"
+dependencies = [
+ "ropey 1.6.1",
+ "typecase-leader",
 ]
 
 [[package]]

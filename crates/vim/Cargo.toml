@@ -1,0 +1,14 @@
+[package]
+name = "typecase-vim"
+description = "A headless modal (Vim-style) editing layer: keys, keymaps, motions, text objects and ex commands over any buffer, with no UI dependency. Moved from Microfiche."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ropey = "1.6"
+typecase-leader = { path = "../leader", version = "0.19.1" }

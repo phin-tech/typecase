@@ -1,0 +1,17 @@
+[package]
+name = "typecase-modal-editor"
+description = "A Vim-style editor for GPUI apps: the kit's editor driven by typecase-vim. It knows nothing about any file format. Moved from Microfiche."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui-kit = "=0.9.0"
+typecase-vim = { path = "../vim", version = "0.19.1" }
+
+[dev-dependencies]
+gpui-kit = { version = "=0.9.0", features = ["test-support"] }

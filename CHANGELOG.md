@@ -3,6 +3,20 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- `typecase-vim` and `typecase-modal-editor`, moved from Microfiche (`microfiche-vim`, `microfiche-modal-editor`) so
+  Corkboard can write descriptions and comments in the same editor. The headless modal layer, and the kit's editor
+  driven by it; neither knows anything of a file format or of the app around it. An app moving over renames
+  `microfiche_vim` and `microfiche_modal_editor` to these, and nothing else changes.
+- `typecase-keychain`: an app's secrets in the macOS Keychain by service and account, trimmed as they're saved, for
+  the tokens and API keys pasted into Settings. From Red Pen's tokens and Corkboard's API keys.
+- `typecase-list`: a keyboard list's selection, with no UI dependency. The cursor stays on the same item as the list
+  is refreshed, a range (`V`) grows with it, and rows picked one at a time (`v`) stay picked; the two combine, and an
+  action with nothing chosen applies to the cursor's row. From Red Pen's list and Corkboard's.
+
 ## 0.19.1 — 2026-11-09
 
 ### Fixed
