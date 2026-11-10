@@ -16,6 +16,12 @@ them from the tag of the same name, `v0.14.0`.
 - A recording shows the keys pressed, as macOS writes them, in a pill at the foot of each frame.
 - `transcript <file>` writes each command that does something to the app to a script that `run` and `demo` replay.
 
+### Fixed
+
+- `theme::follow_system` does nothing in an app with themes of its own, which hasn't called `theme::init`, so
+  `SettingsFrame` and `WelcomeFrame` can be used there. It reloaded Typecase's themes when the system's appearance
+  changed, and the app panicked on not finding them.
+
 ## 0.21.0 — 2026-11-10
 
 Typecase now follows gpui-kit's Coding Guide, which `AGENTS.md` sets out as Typecase does it. Most of this is

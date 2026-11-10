@@ -413,13 +413,20 @@ pub fn config(name: &str, cx: &App) -> Option<Rc<ThemeConfig>> {
 }
 
 /// Keeps `window` in step with the system while the appearance is [`Appearance::System`]. Call it
-/// once per window, and keep the subscription as long as the window.
+/// once per window, and keep the subscription as long as the window. In an app with themes of its own, which hasn't
+/// called [`init`], it does nothing, so the settings and welcome frames can be used there.
 pub fn follow_system(window: &Window, _cx: &mut App) -> Subscription {
-    window.observe_window_appearance(|window, cx| {
-        if settings(cx).appearance == Appearance::System {
-            show_in(Some(window.appearance().into()), cx);
-        }
-    })
+    window.observe_window_appearance(system_changed)
+}
+
+/// The system's appearance changed under `window`: the Typecase themes follow it, if they're the app's.
+fn system_changed(window: &mut Window, cx: &mut App) {
+    if cx.try_global::<State>().is_none() {
+        return;
+    }
+    if settings(cx).appearance == Appearance::System {
+        show_in(Some(window.appearance().into()), cx);
+    }
 }
 
 fn show(cx: &mut App) {
@@ -455,4 +462,23 @@ fn show_in(system: Option<ThemeMode>, cx: &mut App) {
         theme.dark_theme = dark;
     });
     Theme::change(mode, None, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::Theme;
+
+    use super::system_changed;
+
+    #[gpui_kit::test]
+    fn an_app_with_themes_of_its_own_keeps_them_when_the_system_changes(cx: &mut TestAppContext) {
+        // No `init`: the app's themes are its own, as Corkboard's are.
+        cx.update(gpui_kit::init);
+        let before = cx.update(|cx| Theme::global(cx).theme_name().clone());
+        let cx = cx.add_empty_window();
+        cx.update(system_changed);
+        let after = cx.update(|_, cx| Theme::global(cx).theme_name().clone());
+        assert_eq!(after, before);
+    }
 }
