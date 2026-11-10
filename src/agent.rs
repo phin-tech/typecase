@@ -1425,6 +1425,8 @@ impl Render for AgentPanel {
                 None => panel.w(rems(OWN_WIDTH)),
             })
             .flex_none()
+            // Floating, it's over the app's view: a click or scroll on it is the panel's, not that view's under it.
+            .occlude()
             .border_color(theme.border)
             .map(|panel| match (floating, side) {
                 (true, _) => panel
@@ -1687,6 +1689,43 @@ mod tests {
         panel_for(super::AgentKind::Claude, cx)
     }
 
+    /// What a panel for `kind` is set up with in a test: no conversations kept, and Claude Code's model chosen.
+    fn setup(kind: super::AgentKind) -> super::AgentSetup {
+        use std::rc::Rc;
+        let folder =
+            std::env::temp_dir().join(format!("typecase-panel-menus-{}", std::process::id()));
+        super::AgentSetup {
+            briefing: super::Briefing {
+                prompt: String::new(),
+                server: super::Server {
+                    name: "app".into(),
+                    command: "app".into(),
+                    args: vec![],
+                    agent_variable: None,
+                },
+            },
+            command: None,
+            folder,
+            conversations: None,
+            agent: Rc::new(move |_| kind),
+            acp: None,
+            chosen: Some(Rc::new(|_, _| super::Chosen {
+                model: Some("sonnet".into()),
+                effort: None,
+            })),
+            wording: super::Wording::english(
+                "Ask",
+                "All",
+                "Ask %{agent}.",
+                "Ask %{agent}.",
+                "Answering",
+            ),
+            line_height: 1.5,
+            width: None,
+            place: super::Place::default(),
+        }
+    }
+
     /// A panel for `kind`, in a window, with what it says.
     fn panel_for(
         kind: super::AgentKind,
@@ -1701,42 +1740,11 @@ mod tests {
         cx.update(gpui_kit::init);
         let said = Rc::new(std::cell::RefCell::new(vec![]));
         let heard = said.clone();
-        let folder =
-            std::env::temp_dir().join(format!("typecase-panel-menus-{}", std::process::id()));
         let kept = Rc::new(std::cell::RefCell::new(None));
         let keep = kept.clone();
         let (_, cx) = cx.add_window_view(
             move |window, cx: &mut gpui_kit::Context<gpui_kit::base::Root>| {
-                let setup = super::AgentSetup {
-                    briefing: super::Briefing {
-                        prompt: String::new(),
-                        server: super::Server {
-                            name: "app".into(),
-                            command: "app".into(),
-                            args: vec![],
-                            agent_variable: None,
-                        },
-                    },
-                    command: None,
-                    folder,
-                    conversations: None,
-                    agent: Rc::new(move |_| kind),
-                    acp: None,
-                    chosen: Some(Rc::new(|_, _| super::Chosen {
-                        model: Some("sonnet".into()),
-                        effort: None,
-                    })),
-                    wording: super::Wording::english(
-                        "Ask",
-                        "All",
-                        "Ask %{agent}.",
-                        "Ask %{agent}.",
-                        "Answering",
-                    ),
-                    line_height: 1.5,
-                    width: None,
-                    place: super::Place::default(),
-                };
+                let setup = setup(kind);
                 let panel = cx.new(|cx| super::AgentPanel::new(setup, window, cx));
                 cx.subscribe(&panel, move |_, _, event: &super::AgentEvent, _| {
                     heard.borrow_mut().push(event.clone())
@@ -1798,6 +1806,90 @@ mod tests {
         cx.executor().advance_clock(SLIDE * 2);
         cx.run_until_parked();
         assert!(said.borrow().is_empty());
+    }
+
+    /// The app's view, which scrolls, with a floating panel over its right side.
+    struct UnderPanel {
+        scroll: gpui_kit::ScrollHandle,
+        panel: gpui_kit::Entity<super::AgentPanel>,
+    }
+
+    impl gpui_kit::Render for UnderPanel {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{
+                InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+                Styled as _, div, px,
+            };
+            div()
+                .relative()
+                .size_full()
+                .child(
+                    div()
+                        .id("under")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(div().h(px(4000.))),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .h_full()
+                        .child(self.panel.clone()),
+                )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_scroll_over_a_floating_panel_leaves_the_view_under_it_where_it_was(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext as _, Modifiers, ScrollDelta, ScrollEvent, point, px, size};
+        cx.update(gpui_kit::init);
+        let kept = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let keep = kept.clone();
+        let (_, cx) = cx.add_window_view(
+            move |window, cx: &mut gpui_kit::Context<gpui_kit::base::Root>| {
+                let mut setup = setup(super::AgentKind::Claude);
+                setup.place = super::Place {
+                    side: super::Side::Right,
+                    floating: true,
+                };
+                let panel = cx.new(|cx| super::AgentPanel::new(setup, window, cx));
+                let view = cx.new(|_| UnderPanel {
+                    scroll: gpui_kit::ScrollHandle::new(),
+                    panel,
+                });
+                *keep.borrow_mut() = Some(view.clone());
+                gpui_kit::base::Root::new(view, window, cx)
+            },
+        );
+        let view = kept.borrow_mut().take().unwrap();
+        cx.simulate_window_resize(cx.windows()[0], size(px(1000.), px(600.)));
+        cx.run_until_parked();
+        let under = |cx: &mut gpui_kit::VisualTestContext| {
+            view.read_with(cx, |view, _| view.scroll.offset().y)
+        };
+        let scroll_at = |x: f32, cx: &mut gpui_kit::VisualTestContext| {
+            let at = point(px(x), px(300.));
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.simulate_event(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+                ..ScrollEvent::default()
+            });
+            cx.run_until_parked();
+        };
+        scroll_at(980., cx);
+        assert_eq!(under(cx), px(0.), "the scroll over the panel stayed in it");
+        scroll_at(100., cx);
+        assert!(under(cx) < px(0.), "beside it, the view scrolls");
     }
 
     #[gpui_kit::test]
