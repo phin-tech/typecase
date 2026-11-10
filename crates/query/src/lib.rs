@@ -271,6 +271,11 @@ impl Search {
     }
 }
 
+/// Whether two filters are of one kind and name one value, whatever its case, as a person typing it would mean.
+fn same_value(one: &Filter, other: &Filter) -> bool {
+    one.key == other.key && one.value.eq_ignore_ascii_case(&other.value)
+}
+
 /// The key of the pill that holds searched-for text, which no kind may use.
 pub const TEXT: &str = "text";
 
@@ -328,6 +333,52 @@ impl Filters {
             }
             None => self.pills.push(filter),
         }
+    }
+
+    /// Keeps only what has `filter`'s value of its kind: every other value of that kind is let go, and `filter` named.
+    /// A heading's "only this" menu item, as a Corkboard column's is.
+    pub fn only(&mut self, filter: Filter) {
+        self.pills.retain(|pill| pill.key != filter.key);
+        self.pills.push(filter.negated(false));
+    }
+
+    /// Lets what has `filter`'s value through as well as what's let through already: no longer left out, and named
+    /// beside the others of its kind if any are named. With none named, every value but those left out is let
+    /// through already, and naming this one would keep out the rest, so it's only no longer left out.
+    pub fn also(&mut self, filter: Filter) {
+        let filter = filter.negated(false);
+        self.pills
+            .retain(|pill| !(pill.negated && same_value(pill, &filter)));
+        let named = self.values(&filter.key).next().is_some();
+        let has = self
+            .pills
+            .iter()
+            .any(|pill| !pill.negated && same_value(pill, &filter));
+        if named && !has {
+            self.pills.push(filter);
+        }
+    }
+
+    /// Leaves out what has `filter`'s value: no longer named, and left out.
+    pub fn hide(&mut self, filter: Filter) {
+        self.pills.retain(|pill| !same_value(pill, &filter));
+        self.pills.push(filter.negated(true));
+    }
+
+    /// Whether what has `filter`'s value is let through: it's not left out, and it's named if any of its kind are.
+    /// What an app asks to show only the groups the filters keep, as the board's empty columns.
+    pub fn keeps(&self, filter: &Filter) -> bool {
+        let left_out = self
+            .pills
+            .iter()
+            .any(|pill| pill.negated && same_value(pill, filter));
+        let mut named = self
+            .pills
+            .iter()
+            .filter(|pill| pill.key == filter.key && !pill.negated)
+            .peekable();
+        let unnamed = named.peek().is_none();
+        !left_out && (unnamed || named.any(|pill| same_value(pill, filter)))
     }
 
     /// Every pill's id, the text's last.
@@ -937,5 +988,60 @@ mod tests {
         ] {
             assert_eq!(from_token_id(&token_id(&filter)), Some(filter));
         }
+    }
+
+    #[test]
+    fn only_also_and_hide_narrow_a_kind_to_one_value_add_others_and_leave_one_out() {
+        let kinds = kinds();
+        let mut filters = Filters::from_query("label:bug author:sam", &kinds);
+        filters.only(Filter::new("repo", "typecase"));
+        assert_eq!(filters.query(), "label:bug author:sam repo:typecase");
+        filters.only(Filter::new("label", "ui"));
+        assert_eq!(
+            filters.query(),
+            "author:sam repo:typecase label:ui",
+            "the kind's other values let go"
+        );
+        filters.also(Filter::new("label", "docs"));
+        assert_eq!(
+            filters.query(),
+            "author:sam repo:typecase label:ui label:docs"
+        );
+        filters.also(Filter::new("label", "UI"));
+        assert_eq!(
+            filters.query(),
+            "author:sam repo:typecase label:ui label:docs",
+            "named already, whatever its case"
+        );
+        filters.hide(Filter::new("label", "docs"));
+        assert_eq!(
+            filters.query(),
+            "author:sam repo:typecase label:ui -label:docs"
+        );
+    }
+
+    #[test]
+    fn also_with_nothing_of_its_kind_named_only_stops_leaving_it_out() {
+        let kinds = kinds();
+        let mut filters = Filters::from_query("-label:bug author:sam", &kinds);
+        filters.also(Filter::new("label", "bug"));
+        assert_eq!(
+            filters.query(),
+            "author:sam",
+            "naming it would keep out every other label"
+        );
+    }
+
+    #[test]
+    fn filters_keep_a_value_not_left_out_and_named_if_its_kind_is() {
+        let kinds = kinds();
+        let keeps = |query: &str, value: &str| {
+            Filters::from_query(query, &kinds).keeps(&Filter::new("label", value))
+        };
+        assert!(keeps("author:sam", "bug"), "no label named, so every label");
+        assert!(keeps("label:bug label:ui", "Bug"));
+        assert!(!keeps("label:ui", "bug"));
+        assert!(!keeps("-label:bug", "bug"));
+        assert!(keeps("-label:bug", "ui"));
     }
 }
