@@ -3,6 +3,15 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.22.1 — unreleased
+
+### Added
+
+- `leader::which_key_layer` puts the which-key panel on a layer over the window, at the top, in the middle or
+  along the bottom. A bar along the bottom put in the app's layout, as the README showed it, is pushed out of sight
+  when the content above it is taller than the window, as a cork board of many Issues is in Corkboard; over the
+  content, it can't be. Apps put it last in the window's root, which is `.relative()`, and the README does now.
+
 ## 0.22.0 — 2026-11-10
 
 ### Added

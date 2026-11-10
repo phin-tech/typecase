@@ -84,10 +84,10 @@ FilterBarEvent::Changed(filters) => this.saved.update(cx, |saved, cx| saved.show
 
 A Spacemacs-style leader: a tree of named actions behind one key, and the which-key panel showing what each next key
 does. The state is in `typecase-leader`, which has no UI dependency, so a headless editor can drive it; the panel is
-`typecase::leader::which_key`.
+`typecase::leader::which_key`, which `which_key_layer` puts on a layer over the window.
 
 ```rust
-use typecase::leader::{Binding, Leader, Placement, Press, which_key};
+use typecase::leader::{Binding, Leader, Placement, Press, which_key_layer};
 
 let mut leader = Leader::new(Binding::group("leader", vec![
     ('f', Binding::group("file", vec![('s', Binding::action("save", "file.save"))])),
@@ -100,7 +100,8 @@ match leader.press('f') {
     Press::Unbound => {}                   // nothing there: the menu has closed
 }
 // Backspace is `leader.back()`, Escape `leader.close()`.
-let panel = leader.menu().map(|menu| which_key(&menu, Placement::Bottom, cx));
+// Last in the window's root, which is `.relative()`: over everything, so a tall list can't push it out of sight.
+let panel = leader.menu().map(|menu| which_key_layer("SPC", &menu, Placement::Bottom, cx));
 ```
 
 `Binding::action_names` lists every action, so an app can test that it handles each one. `Binding::entries` lists
