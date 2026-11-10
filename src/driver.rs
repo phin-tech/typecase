@@ -8,6 +8,8 @@
 //! It's built only with the `driver` feature, which turns on gpui-kit's `test-support`, so an app keeps it out of
 //! the build it releases.
 
+mod caption;
+
 use std::cell::RefCell;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixListener;
@@ -75,7 +77,15 @@ pub fn serve(socket: impl Into<PathBuf>, cx: &mut App) -> std::io::Result<()> {
             let line = request.line.trim().to_string();
             let quit = line == "quit";
             let answer = match Command::parse(&line) {
-                Ok(command) => driver.run(command, cx).await,
+                Ok(command) => {
+                    let acts = command.acts();
+                    let answer = driver.run(command, cx).await;
+                    // Only what worked, so the transcript replays without stopping at a mistake.
+                    if acts && answer.is_ok() {
+                        driver.transcribe(&line);
+                    }
+                    answer
+                }
                 Err(why) => Err(why),
             };
             let answer = match answer {
@@ -111,6 +121,10 @@ struct State {
     /// Where the pointer is, in the window's points, once something has moved it.
     pointer: Option<Point<Pixels>>,
     recording: Option<Recording>,
+    /// Where each command that does something goes, once `transcript` names a file.
+    transcript: Option<PathBuf>,
+    /// The keys a recording shows as they're pressed.
+    caption: caption::Caption,
 }
 
 struct Recording {
@@ -216,11 +230,33 @@ impl Driver {
                 cx.update(|cx| cx.set_reduce_motion(reduce));
                 Ok(String::new())
             }
+            Command::Transcript(file) => {
+                if let Some(file) = &file {
+                    if let Some(folder) = file.parent() {
+                        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+                    }
+                    append(
+                        file,
+                        "# A transcript of typecase-drive commands: replay it with `run`, or record it with `demo`.",
+                    )?;
+                }
+                self.state.borrow_mut().transcript = file;
+                Ok(String::new())
+            }
             Command::Quit => {
                 let _ = self.stop();
                 let _ = std::fs::remove_file(&self.socket);
                 Ok(String::new())
             }
+        }
+    }
+
+    fn transcribe(&self, line: &str) {
+        let Some(file) = self.state.borrow().transcript.clone() else {
+            return;
+        };
+        if let Err(why) = append(&file, line) {
+            tracing::warn!("driver: {why}");
         }
     }
 
@@ -253,8 +289,12 @@ impl Driver {
 
     async fn pause(&self, length: Duration, cx: &mut AsyncApp) {
         let started = Instant::now();
+        // A recording draws its window itself, each frame.
+        let recording = self.recording();
         while started.elapsed() < length {
-            redraw(cx);
+            if !recording {
+                redraw(cx);
+            }
             cx.background_executor()
                 .timer(FRAME.min(length.saturating_sub(started.elapsed())))
                 .await;
@@ -266,6 +306,9 @@ impl Driver {
         match step {
             Step::Key(key) => {
                 let keystroke = keystroke(&key)?;
+                if recording {
+                    self.state.borrow_mut().caption.key(&key);
+                }
                 self.in_window(cx, |window, cx| {
                     window.dispatch_keystroke(keystroke, cx);
                     window.render_frame(cx);
@@ -275,6 +318,9 @@ impl Driver {
             Step::Type(text) => {
                 for character in text.chars() {
                     let keystroke = typed(character)?;
+                    if recording {
+                        self.state.borrow_mut().caption.typed(character);
+                    }
                     self.in_window(cx, |window, cx| {
                         window.dispatch_keystroke(keystroke, cx);
                         window.render_frame(cx);
@@ -348,19 +394,28 @@ impl Driver {
         }
     }
 
-    /// Moves the pointer to `to`: at once, unless recording, when it glides there over a few frames.
+    /// Moves the pointer to `to`: at once, unless recording, when it glides there. The glide goes by the clock, so it
+    /// takes as long however slowly frames are drawn.
     async fn glide(&self, to: Point<Pixels>, cx: &mut AsyncApp) -> Result<(), String> {
         let from = self.state.borrow().pointer;
-        let steps = match from {
-            Some(from) if self.recording() && from != to => {
-                (GLIDE.as_millis() / FRAME.as_millis()) as u32
-            }
-            _ => 1,
-        };
+        let glides = self.recording() && from.is_some_and(|from| from != to);
         let from = from.unwrap_or(to);
-        for i in 1..=steps {
-            let t = ease(i as f32 / steps as f32);
-            let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        let started = Instant::now();
+        loop {
+            let t = if glides {
+                (started.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.)
+            } else {
+                1.
+            };
+            let eased = ease(t);
+            let at = if t >= 1. {
+                to
+            } else {
+                point(
+                    from.x + (to.x - from.x) * eased,
+                    from.y + (to.y - from.y) * eased,
+                )
+            };
             self.state.borrow_mut().pointer = Some(at);
             self.in_window(cx, |window, cx| {
                 let modifiers = window.modifiers();
@@ -375,11 +430,11 @@ impl Driver {
                 window.render_frame(cx);
                 Ok(())
             })?;
-            if steps > 1 {
-                cx.background_executor().timer(FRAME).await;
+            if t >= 1. {
+                return Ok(());
             }
+            cx.background_executor().timer(FRAME).await;
         }
-        Ok(())
     }
 
     async fn shot(&self, path: &Path, cx: &mut AsyncApp) -> Answer {
@@ -437,13 +492,20 @@ impl Driver {
                         return;
                     };
                     let pointer = driver.state.borrow().pointer;
+                    let drawing = Instant::now();
                     let image = cx
                         .update(|cx| window.update(cx, |_, window, cx| capture(window, cx)))
                         .ok()
                         .and_then(Result::ok);
                     let Some(mut image) = image else { return };
+                    let (width, height) = window_size(window, cx);
+                    let scale = image.width() as f32 / width;
+                    driver
+                        .state
+                        .borrow()
+                        .caption
+                        .draw(&mut image, width, height, scale);
                     if let Some(pointer) = pointer {
-                        let scale = image.width() as f32 / f32::from(window_width(window, cx));
                         draw_pointer(
                             &mut image,
                             f32::from(pointer.x),
@@ -451,6 +513,7 @@ impl Driver {
                             scale,
                         );
                     }
+                    tracing::debug!("driver: a frame took {:?}", drawing.elapsed());
                     let image = Arc::new(image);
                     // A frame that took longer than the interval is shown for as long as it took, so the video
                     // keeps the app's own pace.
@@ -469,8 +532,13 @@ impl Driver {
                     }
                     drop(driver);
                     let next = interval.mul_f64(due as f64);
+                    // Never no wait at all, or a recording that has fallen behind keeps the app to itself, and the
+                    // script's own waits and glides never get their turn.
                     cx.background_executor()
-                        .timer(next.saturating_sub(started.elapsed()))
+                        .timer(
+                            next.saturating_sub(started.elapsed())
+                                .max(Duration::from_millis(4)),
+                        )
                         .await;
                 }
             }
@@ -571,6 +639,15 @@ impl Driver {
     }
 }
 
+fn append(file: &Path, line: &str) -> Result<(), String> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .and_then(|mut file| writeln!(file, "{line}"))
+        .map_err(|error| format!("couldn't add to {}: {error}", file.display()))
+}
+
 fn keystroke(text: &str) -> Result<Keystroke, String> {
     Keystroke::parse_with_os(text, OperatingSystem::Mac)
         .map_err(|error| format!("`{text}`: {error}"))
@@ -667,10 +744,15 @@ fn capture(window: &mut Window, cx: &mut App) -> Result<RgbaImage, String> {
         .map_err(|error| format!("couldn't draw the window: {error:#}"))
 }
 
-fn window_width(window: AnyWindowHandle, cx: &mut AsyncApp) -> Pixels {
-    cx.update(|cx| window.update(cx, |_, window, _| window.viewport_size().width))
-        .unwrap_or(px(1.))
-        .max(px(1.))
+/// The window's size in points.
+fn window_size(window: AnyWindowHandle, cx: &mut AsyncApp) -> (f32, f32) {
+    let size = cx
+        .update(|cx| window.update(cx, |_, window, _| window.viewport_size()))
+        .unwrap_or(size(px(1.), px(1.)));
+    (
+        f32::from(size.width).max(1.),
+        f32::from(size.height).max(1.),
+    )
 }
 
 /// Slow at either end, as a hand moving a mouse is.

@@ -1,6 +1,9 @@
-# A demo of the driven example: type a name, then click the button by its label and by its id.
+# A demo of the driven example: type a name, select it and type another, then click the button by its label and
+# by its id.
 wait
 type Sam
+wait:600
+cmd-a type:Bender
 wait
 click Add one
 click:#add wait

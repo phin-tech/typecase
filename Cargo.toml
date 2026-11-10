@@ -38,6 +38,8 @@ gpui-kit = "=0.9.0"
 serde = { version = "1", features = ["derive"], optional = true }
 # With the `driver` feature: saving frames, in the same version GPUI draws them with.
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+# With the `driver` feature: drawing the keys pressed into a recording, in a font macOS has.
+ab_glyph = { version = "0.2", optional = true }
 # With the `driver` feature: an action's fields, as `action` is given them.
 serde_json = { version = "1", optional = true }
 # With the `driver` feature: what the driver tells the log.
@@ -52,7 +54,7 @@ serde = ["dep:serde"]
 terminal = ["dep:gpui-cn-terminal"]
 # Driving the app from a Unix socket, for shots, demos and agents: `typecase::driver`. It turns on gpui-kit's
 # `test-support`, so keep it out of a released build.
-driver = ["gpui-kit/test-support", "dep:typecase-drive", "dep:image", "dep:serde_json", "dep:tracing"]
+driver = ["gpui-kit/test-support", "dep:typecase-drive", "dep:image", "dep:ab_glyph", "dep:serde_json", "dep:tracing"]
 
 [dev-dependencies]
 gpui-kit = { version = "=0.9.0", features = ["test-support"] }
@@ -65,6 +67,16 @@ workspace = true
 gpui-pre = { opt-level = 3 }
 gpui-pre-platform = { opt-level = 3 }
 gpui-pre-macos = { opt-level = 3 }
+gpui-pre-apple = { opt-level = 3 }
+# The driver encodes a PNG for every frame it records and draws the keys pressed into it, which unoptimised take
+# long enough to drop most of the frames.
+image = { opt-level = 3 }
+png = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+ab_glyph = { opt-level = 3 }
+ab_glyph_rasterizer = { opt-level = 3 }
 
 # Typecase builds and tests against the same patched gpui-base its apps use. See vendor/README.md.
 [patch.crates-io]

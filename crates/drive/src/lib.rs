@@ -105,6 +105,27 @@ impl Step {
                 modifiers,
             });
         }
+        let key = if word.ends_with("--") {
+            "-"
+        } else {
+            word.rsplit('-').next().unwrap_or(word)
+        };
+        if key.chars().count() > 1 && !named_key(key) {
+            // `cmd-type` held Command; `bogus-word` was only ever a word.
+            let held = word[..word.len() - key.len()].trim_end_matches('-');
+            let modifiers = [
+                "cmd", "ctrl", "alt", "shift", "fn", "super", "win", "control", "option",
+                "platform",
+            ];
+            let typed = if held.split('-').all(|part| modifiers.contains(&part)) {
+                key
+            } else {
+                word
+            };
+            return Err(format!(
+                "`{word}` isn't a key: a word to type is `type:{typed}`, or `type …` on a line of its own"
+            ));
+        }
         Ok(Self::Key(word.to_string()))
     }
 
@@ -112,6 +133,34 @@ impl Step {
     pub fn parse_all(text: &str) -> Result<Vec<Self>, String> {
         text.split_whitespace().map(Self::parse).collect()
     }
+}
+
+/// Whether `key` is one of the keys GPUI names in words, such as `enter` or `f5`, and not a character.
+pub fn named_key(key: &str) -> bool {
+    const NAMES: [&str; 17] = [
+        "enter",
+        "escape",
+        "tab",
+        "backspace",
+        "delete",
+        "space",
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+        "insert",
+        "menu",
+        "capslock",
+    ];
+    NAMES.contains(&key)
+        || key
+            .strip_prefix('f')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=35).contains(&n))
 }
 
 /// Which window commands act on.
@@ -156,6 +205,9 @@ pub enum Command {
     Actions,
     /// Animations that aren't needed shown at their end, for shots that come out the same each time.
     ReduceMotion(bool),
+    /// Each command from now on that does something to the app is added to this file, as a script `run` and `demo`
+    /// replay; `transcript stop` stops.
+    Transcript(Option<PathBuf>),
     /// The app quits.
     Quit,
 }
@@ -179,9 +231,24 @@ elements             what the window observes: ids, roles, labels and bounds
 action <name> [json] runs an action by name from what has focus, as `action palette::Toggle`
 actions              the actions what has focus can run, with their keys
 reduce-motion <on|off>  animations shown at their end, for shots that come out the same
+transcript <file|stop>  adds each command that does something to the file, a script to replay
 quit";
 
 impl Command {
+    /// Whether the command does something to the app, and so belongs in a transcript: asking what's there, taking
+    /// shots and recording don't.
+    pub fn acts(&self) -> bool {
+        matches!(
+            self,
+            Self::Steps(_)
+                | Self::Click { .. }
+                | Self::Type(_)
+                | Self::Window(_)
+                | Self::Action { .. }
+                | Self::ReduceMotion(_)
+        )
+    }
+
     pub fn parse(line: &str) -> Result<Self, String> {
         let line = line.trim();
         let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -255,6 +322,10 @@ impl Command {
                 "off" => false,
                 _ => return Err("`reduce-motion` is on or off".into()),
             }),
+            "transcript" => Self::Transcript(match rest {
+                "stop" => None,
+                _ => Some(path("a file to write to, or `stop`")?),
+            }),
             "quit" => Self::Quit,
             _ => Self::Steps(Step::parse_all(line)?),
         })
@@ -313,7 +384,7 @@ pub fn script(text: &str) -> Vec<&str> {
 fn absolute_paths(line: &str) -> String {
     let line = line.trim();
     let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    if !matches!(word, "shot" | "record") || rest.trim().is_empty() {
+    if !matches!(word, "shot" | "record" | "transcript") || matches!(rest.trim(), "" | "stop") {
         return line.to_string();
     }
     let rest = rest.trim();
@@ -384,6 +455,21 @@ mod tests {
                 modifiers: "cmd".into(),
             }
         );
+    }
+
+    #[test]
+    fn a_word_that_isnt_a_key_says_to_type_it() {
+        let why = Step::parse("Bender").unwrap_err();
+        assert!(why.contains("type:Bender"), "{why}");
+        assert!(Step::parse("cmd-type").unwrap_err().contains("`type:type`"));
+        assert!(
+            Step::parse("bogus-word")
+                .unwrap_err()
+                .contains("`type:bogus-word`")
+        );
+        for key in ["enter", "cmd-shift-up", "f12", "cmd--", "k", "ctrl-,"] {
+            assert!(Step::parse(key).is_ok(), "{key}");
+        }
     }
 
     #[test]
@@ -462,6 +548,41 @@ mod tests {
                 name: "list::Go".into(),
                 data: Some(r#"{"to": 3}"#.into())
             }
+        );
+    }
+
+    #[test]
+    fn a_transcript_keeps_what_was_done_and_not_what_was_asked() {
+        for line in [
+            "cmd-k type:inbox",
+            "click Save",
+            "type hello",
+            "action a::B",
+            "window 1",
+        ] {
+            assert!(Command::parse(line).unwrap().acts(), "{line}");
+        }
+        for line in [
+            "elements",
+            "windows",
+            "shot /tmp/a.png",
+            "record /tmp/f",
+            "stop",
+            "help",
+        ] {
+            assert!(!Command::parse(line).unwrap().acts(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_transcript_stops_when_told() {
+        assert_eq!(
+            Command::parse("transcript stop").unwrap(),
+            Command::Transcript(None)
+        );
+        assert_eq!(
+            Command::parse("transcript /tmp/session.script").unwrap(),
+            Command::Transcript(Some("/tmp/session.script".into()))
         );
     }
 

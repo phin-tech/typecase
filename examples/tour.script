@@ -1,0 +1,19 @@
+# The tour example's tour, start to end: `cargo run --example tour --features driver` with TYPECASE_DRIVER_SOCKET
+# set, then `typecase-drive demo examples/tour.script tour.gif`. Next sits in a different place on each card.
+move:450,420 wait:900
+# 1: Welcome
+click:575,339 wait:700
+# 2: Your notes
+click:540,333 wait:700
+# 3: waits for New
+click:#new wait:900
+# 4: There it is
+click:534,226 wait:700
+# 5: waits for the star
+click:#star wait:900
+# 6: Reading
+click:292,342 wait:700
+# 7: A fixed area
+click:575,535 wait:900
+# 8: the pulsing dot, on Take the Tour
+wait:900

@@ -711,16 +711,21 @@ typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
 - A line is steps (`j`, `cmd-k`, `click:X,Y`, `click:#id`, `cmd-click:…`, `right-click:…`, `move:…`, `type:word`,
   `wait`, `wait:250`), written as the apps' `*_KEYS` are, or a command: `click <target>`, `type <text>`,
   `shot <file>`, `record <folder> [fps]` and `stop`, `windows`, `window <n|newest>`, `elements`,
-  `action <name> [json]`, `actions`, `reduce-motion on|off` and `quit`. `help` lists them.
+  `action <name> [json]`, `actions`, `reduce-motion on|off`, `transcript <file|stop>` and `quit`. `help` lists them.
 - Commands act on the newest window, or the one `window` chose. Points are the window's, half a 2x frame's pixels.
 - An id or label is what gpui-kit's test support observes: the kit's components already, an app's own elements
   with `.test_support()`, which does nothing in other builds. `elements` lists them, with roles, labels, values
   and bounds, and `actions` lists what the focused element can run, with its keys.
 - A recording keeps the app's pace and draws a pointer where the last click or move left it. Clicks glide it there,
-  and typing goes a character at a time, so a viewer can follow. `demo` records a script (one command a line, `#` for a
+  and typing goes a character at a time, so a viewer can follow. The keys pressed show in a pill at the foot of
+  the frame as macOS writes them (`⌘K  inbox  ↩`), in San Francisco from the system, and fade a moment after. `demo` records a script (one command a line, `#` for a
   comment) and makes the video with ffmpeg, or the GIF with gifski if it's installed, at half the window's scale.
+- `transcript <file>` adds each command that does something to the app to the file, as it's done, so a session
+  driven by hand becomes a script to `run` or `demo` again. What only looks (`elements`, `shot`) is left out, and
+  so is a command that failed.
 - A hidden window doesn't hear the system appearance change, so give the app light or dark when it starts.
 - `cargo run --example driven --features driver` is a small window to try it on, with `examples/driven.script`.
+  The tour example takes the driver too, with `TYPECASE_DRIVER_SOCKET` set: `examples/tour*.script` are its demos.
 
 ## Using it
 

@@ -13,6 +13,8 @@ them from the tag of the same name, `v0.14.0`.
   elements observed and the actions available.
 - `typecase-drive`, with no UI dependency: the commands, and a binary that sends them, runs scripts of them, and
   records a script as a GIF or an MP4 (`demo`).
+- A recording shows the keys pressed, as macOS writes them, in a pill at the foot of each frame.
+- `transcript <file>` writes each command that does something to the app to a script that `run` and `demo` replay.
 
 ## 0.20.1 — 2026-11-09
 

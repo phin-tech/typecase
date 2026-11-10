@@ -1,0 +1,7 @@
+# The tour's five looks, on its first card: L goes to the next.
+wait:900
+l wait:1100
+l wait:1100
+l wait:1100
+l wait:1100
+l wait:1100
