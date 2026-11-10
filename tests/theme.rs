@@ -122,11 +122,7 @@ use gpui_kit::component::ThemeRegistry;
 use typecase::theme::{self, Appearance, ThemeSettings};
 
 fn settings(appearance: Appearance, light: &str, dark: &str) -> ThemeSettings {
-    ThemeSettings {
-        appearance,
-        light: light.to_string().into(),
-        dark: dark.to_string().into(),
-    }
+    ThemeSettings::new(appearance, light.to_string(), dark.to_string())
 }
 
 #[gpui_kit::test]

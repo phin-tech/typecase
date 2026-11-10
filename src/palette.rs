@@ -26,7 +26,7 @@ use typecase_query::fuzzy_match;
 
 /// How many commands show at once unless the app says otherwise.
 const ROWS: usize = 14;
-const WIDTH: Pixels = px(560.);
+const WIDTH: Rems = rems(35.);
 const CONTEXT: &str = "CommandPalette";
 
 actions!(palette, [IntoNested, OutOfNested]);
@@ -51,6 +51,7 @@ fn bind(cx: &mut App) {
 /// Something the palette can run. What it carries, `T`, is the app's: an action's name by default, or anything the
 /// app would rather have back, such as which Note to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Command<T = String> {
     /// What it's called in the list: `save`.
     pub label: String,
@@ -318,6 +319,8 @@ pub struct CommandPalette<T = String> {
     /// Lines under the list from the app, such as the start of what's selected.
     preview: Vec<String>,
     focus: FocusHandle,
+    /// Gives focus back once it's dropped.
+    _held: Subscription,
 }
 
 impl<T: 'static> EventEmitter<PaletteEvent<T>> for CommandPalette<T> {}
@@ -332,7 +335,7 @@ impl<T: Clone + 'static> CommandPalette<T> {
     ) -> Self {
         bind(cx);
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let held = crate::overlay::hold_focus(&focus, window, cx);
         let mut palette = Self {
             sources: vec![Source::main(None, title.to_string(), commands)],
             active: 0,
@@ -348,6 +351,7 @@ impl<T: Clone + 'static> CommandPalette<T> {
             chips: Vec::new(),
             preview: Vec::new(),
             focus,
+            _held: held,
         };
         palette.filter();
         palette
@@ -773,7 +777,7 @@ impl<T: Clone + 'static> CommandPalette<T> {
             .justify_between()
             .gap_4()
             .px_3()
-            .py(px(2.))
+            .py_0p5()
             .cursor_pointer()
             .when(row == self.selected, |this| this.bg(cx.theme().selection))
             .on_click(cx.listener(move |palette, _, _, cx| palette.run(row, cx)))

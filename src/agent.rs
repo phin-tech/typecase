@@ -76,11 +76,19 @@ pub enum Side {
 
 /// Where the panel is, and how it's drawn there.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Place {
     pub side: Side,
     /// Over the app's view as a sidebar with rounded corners and a shadow, which slides in and out, rather than a
     /// column of the window with a border on its inner edge. The app positions it either way.
     pub floating: bool,
+}
+
+impl Place {
+    /// On `side`, floating over the app's view or else docked as a column of the window.
+    pub fn new(side: Side, floating: bool) -> Self {
+        Self { side, floating }
+    }
 }
 
 /// What the header shows to switch to the general conversation and back, while the app shows something. Whichever it
@@ -103,6 +111,7 @@ pub type DrawSwitch = Rc<dyn Fn(&Switching, &mut Window, &mut App) -> AnyElement
 
 /// Where things stand, for a [`GeneralSwitch::Custom`] to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Switching {
     /// On the general conversation now.
     pub general: bool,
@@ -126,6 +135,7 @@ pub type ChooseAcp = Rc<dyn Fn(&App) -> Option<AcpAgent>>;
 pub type ChosenFor = Rc<dyn Fn(&App, AgentKind) -> Chosen>;
 
 /// How an app sets up its Agent panel.
+#[non_exhaustive]
 pub struct AgentSetup {
     pub briefing: Briefing,
     /// The app's command, by the name the agent runs it as, and the program it is, usually the app's own binary.
@@ -151,7 +161,75 @@ pub struct AgentSetup {
     pub place: Place,
 }
 
+impl AgentSetup {
+    /// A panel briefing its agents with `briefing`, working in `folder`, talking to the agent `agent` says, in
+    /// `wording`. It keeps no conversations and offers no app command, ACP agent or kept choices until the methods
+    /// below say otherwise, and reads answers at 1.5 lines, docked on the right at its own width.
+    pub fn new(
+        briefing: Briefing,
+        folder: impl Into<PathBuf>,
+        agent: impl Fn(&App) -> AgentKind + 'static,
+        wording: Wording,
+    ) -> Self {
+        Self {
+            briefing,
+            command: None,
+            folder: folder.into(),
+            conversations: None,
+            agent: Rc::new(agent),
+            acp: None,
+            chosen: None,
+            wording,
+            line_height: 1.5,
+            width: None,
+            place: Place::default(),
+        }
+    }
+
+    /// The app's command, by the name the agent runs it as, and its program.
+    pub fn command(mut self, name: impl Into<String>, program: impl Into<PathBuf>) -> Self {
+        self.command = Some((name.into(), program.into()));
+        self
+    }
+
+    /// Keeps conversations in `folder` between runs.
+    pub fn conversations(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.conversations = Some(folder.into());
+        self
+    }
+
+    /// The ACP agent the app's settings name, for [`AgentKind::Acp`].
+    pub fn acp(mut self, acp: impl Fn(&App) -> Option<AcpAgent> + 'static) -> Self {
+        self.acp = Some(Rc::new(acp));
+        self
+    }
+
+    /// The model and effort the app kept for each agent, from [`AgentEvent::Chose`].
+    pub fn chosen(mut self, chosen: impl Fn(&App, AgentKind) -> Chosen + 'static) -> Self {
+        self.chosen = Some(Rc::new(chosen));
+        self
+    }
+
+    /// Reads answers at `line_height`, a multiple of the text size.
+    pub fn line_height(mut self, line_height: f32) -> Self {
+        self.line_height = line_height;
+        self
+    }
+
+    /// Starts at `width` points, as it was last dragged to; none for its own.
+    pub fn width(mut self, width: Option<f32>) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub fn place(mut self, place: Place) -> Self {
+        self.place = place;
+        self
+    }
+}
+
 /// What the panel says that's about the app, and how its own words are translated.
+#[non_exhaustive]
 pub struct Wording {
     /// The input's placeholder, such as "Ask about this pull request…".
     pub placeholder: String,
@@ -169,6 +247,12 @@ pub struct Wording {
 }
 
 impl Wording {
+    /// Translates the panel's own words with `translate`, given each in English with `%{name}` where something goes.
+    pub fn translated(mut self, translate: impl Fn(&str) -> String + 'static) -> Self {
+        self.translate = Rc::new(translate);
+        self
+    }
+
     /// The panel's words in English, with the app's.
     pub fn english(
         placeholder: impl Into<String>,
@@ -216,7 +300,8 @@ pub enum AgentEvent {
     SlidOut,
 }
 
-/// What's been said in a conversation, in order.
+/// What's been said in a conversation, in order. A conversation is only added to, never edited or trimmed: the
+/// panel keys each message's element by its index, which would then name another message's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Said {
     You(String),
@@ -295,8 +380,6 @@ pub struct AgentPanel {
     app_topic: Topic,
     /// On the conversation about nothing in particular while the app shows something, until switched back.
     general: bool,
-    /// The conversation shown last, to scroll to the end of one on moving to it.
-    shown: Topic,
     /// Counts messages sent and agents started, to order conversations by use and tell starts apart.
     clock: u64,
     scroll: ScrollHandle,
@@ -322,6 +405,8 @@ pub struct AgentPanel {
     slide: Option<(Slide, u64)>,
     _slid: Option<Task<()>>,
     _input: Subscription,
+    /// Runs [`AgentPanel::sync`] whenever the panel changes.
+    _synced: Subscription,
 }
 
 impl EventEmitter<AgentEvent> for AgentPanel {}
@@ -346,6 +431,11 @@ impl AgentPanel {
             }
         });
         let place = setup.place;
+        // What the header offers follows the panel's state, kept in step here rather than as it's drawn.
+        let synced = cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+            this.sync(window, cx)
+        });
+        cx.defer_in(window, |this, window, cx| this.sync(window, cx));
         AgentPanel {
             input,
             width: setup.width,
@@ -354,7 +444,6 @@ impl AgentPanel {
             looking_at: None,
             app_topic: None,
             general: false,
-            shown: None,
             clock: 0,
             scroll: ScrollHandle::new(),
             chosen: HashMap::new(),
@@ -369,7 +458,50 @@ impl AgentPanel {
             slide: None,
             _slid: None,
             _input: typed,
+            _synced: synced,
         }
+    }
+
+    /// Tells it the app's agent, or the ACP agent its settings name, has changed, as after keeping
+    /// [`AgentEvent::ChoseAgent`] or saving its settings. It reads [`AgentSetup::agent`] and [`AgentSetup::acp`] again,
+    /// asks the agent what it offers, and shows that in the header.
+    pub fn agent_changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    /// Keeps the header in step with the agent: asks it what it offers if that isn't known yet, and makes a picker for
+    /// each model and effort setting it has, dropping those it no longer has. Runs whenever the panel changes.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = (self.setup.agent)(cx);
+        self.ask_offered(kind, cx);
+        let shown = self.shown_settings(kind, cx);
+        let before = self.pickers.len();
+        self.pickers
+            .retain(|id, _| shown.iter().any(|setting| setting.id == *id));
+        let mut changed = self.pickers.len() != before;
+        for setting in shown {
+            if self
+                .pickers
+                .get(&setting.id)
+                .is_some_and(|(picker, _)| picker.read(cx).setting() == &setting)
+            {
+                continue;
+            }
+            self.make_picker(setting, kind, window, cx);
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// The settings the header has a picker for: the agent's model and effort, where it offers a choice.
+    fn shown_settings(&self, kind: AgentKind, cx: &App) -> Vec<Setting> {
+        self.settings(kind, cx)
+            .into_iter()
+            .filter(|setting| matches!(setting.kind, SettingKind::Model | SettingKind::Effort))
+            .filter(|setting| !setting.choices.is_empty())
+            .collect()
     }
 
     /// Moves it to another side, or between docked and floating.
@@ -413,10 +545,10 @@ impl AgentPanel {
         self.place
     }
 
-    /// Shows the conversation about `topic`, or the one about nothing in particular. The app calls it as it draws,
-    /// so it doesn't ask to be drawn again.
+    /// Shows the conversation about `topic`, or the one about nothing in particular, scrolled to its end. The app can
+    /// call it as it draws: it asks to be drawn again only when the conversation showing changes.
     /// While [`AgentPanel::switch_general`] has it on the general conversation, that one shows instead.
-    pub fn look_at(&mut self, topic: Option<String>) {
+    pub fn look_at(&mut self, topic: Option<String>, cx: &mut Context<Self>) {
         self.app_topic = topic;
         let topic = if self.general {
             None
@@ -425,14 +557,18 @@ impl AgentPanel {
         };
         // Read now, so what was said before shows.
         self.thread(&topic);
-        self.looking_at = topic;
+        if self.looking_at != topic {
+            self.looking_at = topic;
+            self.scroll.scroll_to_bottom();
+            cx.notify();
+        }
     }
 
     /// Switches between the conversation about what the app shows and the one about nothing in particular, as the
     /// button in the header does. The general one stays until switched back, whatever the app shows meanwhile.
     pub fn switch_general(&mut self, cx: &mut Context<Self>) {
         self.general = !self.general;
-        self.look_at(self.app_topic.clone());
+        self.look_at(self.app_topic.clone(), cx);
         cx.notify();
     }
 
@@ -498,19 +634,14 @@ impl AgentPanel {
         .detach();
     }
 
-    /// The header's picker for `setting`, made again when the agent's offer changes.
-    fn picker(
+    /// Makes the header's picker for `setting`, in place of one for what the agent offered before.
+    fn make_picker(
         &mut self,
         setting: Setting,
         kind: AgentKind,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<SettingPicker> {
-        if let Some((picker, _)) = self.pickers.get(&setting.id)
-            && picker.read(cx).setting() == &setting
-        {
-            return picker.clone();
-        }
+    ) {
         // An ACP agent says its own choice; the others can be left to theirs.
         let own = (!kind.speaks_acp()).then(|| self.setup.wording.say("Default", &[]));
         let picker = cx.new(|cx| SettingPicker::new(setting.clone(), own, window, cx));
@@ -519,8 +650,7 @@ impl AgentPanel {
             this.choose(&setting, value.clone(), cx);
         });
         let id = picker.read(cx).setting().id.clone();
-        self.pickers.insert(id, (picker.clone(), chose));
-        picker
+        self.pickers.insert(id, (picker, chose));
     }
 
     /// The agent's name in the header, as a menu of the agents if they're offered.
@@ -1119,7 +1249,7 @@ impl AgentPanel {
                             }],
                         );
                     }
-                    thread.session = Some((kind, Session { id, begun: true }));
+                    thread.session = Some((kind, Session::begun(id)));
                 }
                 Heard::Settings(settings) => {
                     thread.settings = settings;
@@ -1273,27 +1403,14 @@ fn for_the_web(url: &str) -> bool {
 
 impl Render for AgentPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.shown != self.looking_at {
-            self.shown = self.looking_at.clone();
-            self.scroll.scroll_to_bottom();
-        }
         let panel = cx.entity().downgrade();
         let shown_agent = (self.setup.agent)(cx);
-        self.ask_offered(shown_agent, cx);
-        let shown: Vec<Setting> = self
-            .settings(shown_agent, cx)
-            .into_iter()
-            .filter(|setting| matches!(setting.kind, SettingKind::Model | SettingKind::Effort))
-            .filter(|setting| !setting.choices.is_empty())
-            .collect();
-        let ids: HashSet<String> = shown.iter().map(|setting| setting.id.clone()).collect();
-        self.pickers.retain(|id, _| ids.contains(id));
-        let menus: Vec<AnyElement> = shown
-            .into_iter()
-            .map(|setting| {
-                self.picker(setting, shown_agent, window, cx)
-                    .into_any_element()
-            })
+        // The pickers are made by `sync`; this only shows them, in the order the agent gives its settings.
+        let menus: Vec<AnyElement> = self
+            .shown_settings(shown_agent, cx)
+            .iter()
+            .filter_map(|setting| self.pickers.get(&setting.id))
+            .map(|(picker, _)| picker.clone().into_any_element())
             .collect();
         // To the general conversation and back, when the app shows something to have one about.
         let switch = self
@@ -1324,6 +1441,7 @@ impl Render for AgentPanel {
             .unwrap_or_default()
             .iter()
             .enumerate()
+            // A conversation is only ever added to, so a message's index is its number in it, and keys its element.
             .map(|(index, said)| match said {
                 Said::You(text) => h_flex()
                     .justify_end()
@@ -1595,8 +1713,7 @@ fn load(file: Option<PathBuf>) -> Thread {
         saved: said.len(),
         said,
         // Begun, so it's resumed, not started again.
-        session: transcript::session(&entries)
-            .map(|(agent, id)| (agent, Session { id, begun: true })),
+        session: transcript::session(&entries).map(|(agent, id)| (agent, Session::begun(id))),
         ..Thread::default()
     }
 }
@@ -1691,39 +1808,15 @@ mod tests {
 
     /// What a panel for `kind` is set up with in a test: no conversations kept, and Claude Code's model chosen.
     fn setup(kind: super::AgentKind) -> super::AgentSetup {
-        use std::rc::Rc;
         let folder =
             std::env::temp_dir().join(format!("typecase-panel-menus-{}", std::process::id()));
-        super::AgentSetup {
-            briefing: super::Briefing {
-                prompt: String::new(),
-                server: super::Server {
-                    name: "app".into(),
-                    command: "app".into(),
-                    args: vec![],
-                    agent_variable: None,
-                },
-            },
-            command: None,
+        super::AgentSetup::new(
+            super::Briefing::new("", super::Server::new("app", "app")),
             folder,
-            conversations: None,
-            agent: Rc::new(move |_| kind),
-            acp: None,
-            chosen: Some(Rc::new(|_, _| super::Chosen {
-                model: Some("sonnet".into()),
-                effort: None,
-            })),
-            wording: super::Wording::english(
-                "Ask",
-                "All",
-                "Ask %{agent}.",
-                "Ask %{agent}.",
-                "Answering",
-            ),
-            line_height: 1.5,
-            width: None,
-            place: super::Place::default(),
-        }
+            move |_| kind,
+            super::Wording::english("Ask", "All", "Ask %{agent}.", "Ask %{agent}.", "Answering"),
+        )
+        .chosen(|_, _| super::Chosen::new(Some("sonnet".into()), None))
     }
 
     /// A panel for `kind`, in a window, with what it says.
@@ -1856,11 +1949,8 @@ mod tests {
         let keep = kept.clone();
         let (_, cx) = cx.add_window_view(
             move |window, cx: &mut gpui_kit::Context<gpui_kit::base::Root>| {
-                let mut setup = setup(super::AgentKind::Claude);
-                setup.place = super::Place {
-                    side: super::Side::Right,
-                    floating: true,
-                };
+                let setup = setup(super::AgentKind::Claude)
+                    .place(super::Place::new(super::Side::Right, true));
                 let panel = cx.new(|cx| super::AgentPanel::new(setup, window, cx));
                 let view = cx.new(|_| UnderPanel {
                     scroll: gpui_kit::ScrollHandle::new(),
@@ -1898,9 +1988,9 @@ mod tests {
     ) {
         let (panel, _, cx) = claude_panel(cx);
         panel.update(cx, |panel, cx| {
-            panel.look_at(Some("plan.md".into()));
+            panel.look_at(Some("plan.md".into()), cx);
             panel.switch_general(cx);
-            panel.look_at(Some("notes.md".into()));
+            panel.look_at(Some("notes.md".into()), cx);
         });
         panel.read_with(cx, |panel, _| {
             assert!(panel.on_general());
@@ -1922,7 +2012,7 @@ mod tests {
         let seen: Rc<RefCell<Vec<Switching>>> = Rc::default();
         let saw = seen.clone();
         panel.update(cx, |panel, cx| {
-            panel.look_at(Some("plan.md".into()));
+            panel.look_at(Some("plan.md".into()), cx);
             panel.set_general_switch(
                 GeneralSwitch::Custom(Rc::new(move |switching, _, _| {
                     saw.borrow_mut().push(switching.clone());
@@ -1972,24 +2062,19 @@ mod tests {
         use super::{AgentKind, Setting, SettingKind};
         use typecase_agent::Choice;
         let (panel, _, cx) = panel_for(AgentKind::Omp, cx);
-        let choice = |value: &str| Choice {
-            value: value.into(),
-            name: value.into(),
-            description: None,
-            provider: None,
-        };
-        let model = Setting {
-            id: "model".into(),
-            name: "Model".into(),
-            kind: SettingKind::Model,
-            current: Some("a/one".into()),
-            choices: vec![choice("a/one"), choice("b/two")],
-        };
+        let choice = |value: &str| Choice::new(value, value);
+        let model = Setting::new(
+            "model",
+            "Model",
+            SettingKind::Model,
+            vec![choice("a/one"), choice("b/two")],
+        )
+        .current("a/one");
         panel.update(cx, |panel, cx| {
             let key = panel.agent_key(AgentKind::Omp, cx);
             panel.asking.clear();
             panel.offered.insert(key, vec![model.clone()]);
-            panel.look_at(Some("plan.md".into()));
+            panel.look_at(Some("plan.md".into()), cx);
             panel.choose(&model, Some("b/two".into()), cx);
         });
         panel.read_with(cx, |panel, cx| {
@@ -2002,6 +2087,45 @@ mod tests {
             let thread = &panel.threads[&Some("plan.md".to_string())];
             assert_eq!(thread.pending, [("model".to_string(), "b/two".to_string())]);
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_header_has_a_picker_for_each_setting_offered_once_told_the_agent_changed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AgentKind, Setting, SettingKind};
+        use typecase_agent::Choice;
+        let (panel, _, cx) = panel_for(AgentKind::Omp, cx);
+        let pickers = |panel: &gpui_kit::Entity<super::AgentPanel>,
+                       cx: &mut gpui_kit::VisualTestContext| {
+            panel.read_with(cx, |panel, _| {
+                let mut ids: Vec<String> = panel.pickers.keys().cloned().collect();
+                ids.sort();
+                ids
+            })
+        };
+        assert!(pickers(&panel, cx).is_empty(), "it offers nothing yet");
+
+        let model = Setting::new(
+            "model",
+            "Model",
+            SettingKind::Model,
+            vec![Choice::new("a/one", "a/one")],
+        );
+        panel.update(cx, |panel, cx| {
+            let key = panel.agent_key(AgentKind::Omp, cx);
+            panel.offered.insert(key, vec![model]);
+            panel.agent_changed(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(pickers(&panel, cx), ["model"]);
+
+        panel.update(cx, |panel, cx| {
+            panel.offered.clear();
+            panel.agent_changed(cx);
+        });
+        cx.run_until_parked();
+        assert!(pickers(&panel, cx).is_empty(), "dropped with the offer");
     }
 
     #[gpui_kit::test]
@@ -2028,10 +2152,7 @@ mod tests {
             *said.borrow(),
             [AgentEvent::Chose {
                 agent: AgentKind::Claude,
-                chosen: Chosen {
-                    model: Some("opus".into()),
-                    effort: None
-                }
+                chosen: Chosen::new(Some("opus".into()), None)
             }]
         );
         panel.read_with(cx, |panel, cx| {
@@ -2054,10 +2175,7 @@ mod tests {
             said.borrow().last(),
             Some(&AgentEvent::Chose {
                 agent: AgentKind::Claude,
-                chosen: Chosen {
-                    model: None,
-                    effort: Some("high".into())
-                }
+                chosen: Chosen::new(None, Some("high".into()))
             }),
             "back to its own model, keeping the effort"
         );

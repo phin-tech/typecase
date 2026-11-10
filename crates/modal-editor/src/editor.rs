@@ -23,7 +23,8 @@ const LINE_HEIGHT: f32 = 1.65;
 pub struct ModalEditor {
     modal: Modal,
     state: Entity<EditorState>,
-    cursor_colors: CursorColors,
+    /// The app's own, or else the theme's.
+    cursor_colors: Option<CursorColors>,
     /// The cursor while a selection is drawn, since the kit keeps its own at the selection's
     /// end and Visual mode's end is inclusive.
     selection_head: Option<usize>,
@@ -79,7 +80,7 @@ impl ModalEditor {
         Self {
             modal: Modal::default(),
             state,
-            cursor_colors: CursorColors::default(),
+            cursor_colors: None,
             selection_head: None,
             drawn: None,
             mouse_down: false,
@@ -89,7 +90,8 @@ impl ModalEditor {
         }
     }
 
-    pub fn set_cursor_colors(&mut self, colors: CursorColors, cx: &mut Context<Self>) {
+    /// Draws the Normal mode block in `colors`, or in the theme's with none, as it does to begin with.
+    pub fn set_cursor_colors(&mut self, colors: Option<CursorColors>, cx: &mut Context<Self>) {
         self.cursor_colors = colors;
         cx.notify();
     }
@@ -366,7 +368,9 @@ impl ModalEditor {
 
 impl Render for ModalEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.cursor_colors;
+        let colors = self
+            .cursor_colors
+            .unwrap_or_else(|| CursorColors::from_theme(cx));
         // Rows show the cursor's line themselves, and its character here is only source.
         let line = self.state.read(cx).cursor_position().line as usize;
         let on_rows = self.overlays.iter().any(|overlay| {

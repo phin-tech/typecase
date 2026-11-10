@@ -1,19 +1,28 @@
 use gpui_kit::base::input::{EditorState, RopeExt};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
 /// The Normal mode block and the character drawn on it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CursorColors {
     pub background: Hsla,
     pub foreground: Hsla,
 }
 
-impl Default for CursorColors {
-    fn default() -> Self {
+impl CursorColors {
+    pub fn new(background: Hsla, foreground: Hsla) -> Self {
         Self {
-            background: rgb(0xe4a136).into(),
-            foreground: rgb(0x242225).into(),
+            background,
+            foreground,
         }
+    }
+
+    /// The theme's caret colour for the block, and its background for the character on it, as the editor draws it
+    /// unless the app chooses others.
+    pub fn from_theme(cx: &App) -> Self {
+        let theme = cx.theme();
+        Self::new(theme.caret, theme.background)
     }
 }
 

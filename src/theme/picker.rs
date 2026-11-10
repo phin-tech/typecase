@@ -177,7 +177,7 @@ impl RenderOnce for ThemeSwatch {
             .debug_selector(move || selector)
             .track_focus(&focus)
             .gap_1()
-            .w(px(140.))
+            .w(rems(8.75))
             .cursor_pointer()
             .on_click(move |_, _, cx| set_theme(mode, clicked.clone(), cx))
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
@@ -196,7 +196,7 @@ impl RenderOnce for ThemeSwatch {
             .child(
                 // The focus ring, a step outside the card so it isn't mistaken for the chosen one's.
                 div()
-                    .p(px(2.))
+                    .p_0p5()
                     .rounded(shown.radius_lg + px(4.))
                     .border_2()
                     .border_color(if focused {
@@ -208,7 +208,7 @@ impl RenderOnce for ThemeSwatch {
                         v_flex()
                             .p_2()
                             .gap_2()
-                            .h(px(72.))
+                            .h(rems(4.5))
                             .justify_between()
                             .rounded(shown.radius_lg)
                             .bg(background)
@@ -231,7 +231,7 @@ impl RenderOnce for ThemeSwatch {
             )
             .child(
                 div()
-                    .px(px(4.))
+                    .px_1()
                     .text_xs()
                     .text_color(if self.selected {
                         shown.foreground

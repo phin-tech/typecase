@@ -32,6 +32,7 @@ const FRESH: Duration = Duration::from_secs(60 * 60);
 
 /// The agents the registry lists.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[non_exhaustive]
 pub struct Registry {
     #[serde(default)]
     pub agents: Vec<Agent>,
@@ -39,6 +40,7 @@ pub struct Registry {
 
 /// An agent in the registry.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
 pub struct Agent {
     /// As `codex-acp` or `opencode`.
     pub id: String,
@@ -56,6 +58,7 @@ pub struct Agent {
 
 /// The ways an agent is shipped; at least one is given.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[non_exhaustive]
 pub struct Distribution {
     #[serde(default)]
     pub binary: Option<HashMap<String, Binary>>,
@@ -67,6 +70,7 @@ pub struct Distribution {
 
 /// A binary for one platform: an archive, and the command in it once it's unpacked.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
 pub struct Binary {
     pub archive: String,
     /// The program in the archive, as `./opencode`.
@@ -81,6 +85,7 @@ pub struct Binary {
 
 /// An npm or Python package, by name and version, as `@agentclientprotocol/codex-acp@2.5.0`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
 pub struct Package {
     pub package: String,
     #[serde(default)]

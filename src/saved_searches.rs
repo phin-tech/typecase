@@ -28,6 +28,7 @@ use crate::filter_bar::{Filters, Kind};
 
 /// A search, by name, as the text of its filters.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct SavedSearch {
     pub name: String,
     /// What `Filters::query()` wrote, such as `repo:acme/api is:open flaky`.
@@ -146,7 +147,7 @@ impl SavedSearches {
     }
 
     /// Whether `+` has something to save: a search that's shown and not saved already.
-    pub fn can_save(&self) -> bool {
+    pub fn has_unsaved_search(&self) -> bool {
         !self.shown.is_empty() && self.selected().is_none()
     }
 
@@ -160,7 +161,7 @@ impl SavedSearches {
     /// Saves what's shown, named after its text, and opens the name to change. Does nothing if
     /// there's nothing to save.
     pub fn save_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_save() {
+        if !self.has_unsaved_search() {
             return;
         }
         let query = self.shown.query();
@@ -360,7 +361,7 @@ impl SavedSearches {
 impl Render for SavedSearches {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected();
-        let can_save = self.can_save();
+        let unsaved = self.has_unsaved_search();
         let lines: Vec<AnyElement> = (0..self.searches.len())
             .map(|at| self.line(at, selected == Some(at), cx))
             .collect();
@@ -386,7 +387,7 @@ impl Render for SavedSearches {
                             .icon(Icon::new(IconName::Plus))
                             .accessibility_label("Save this search")
                             .tooltip("Save this search")
-                            .disabled(!can_save)
+                            .disabled(!unsaved)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save_shown(window, cx);
                             })),
@@ -492,10 +493,10 @@ mod tests {
     fn clicking_a_search_chooses_its_filters(cx: &mut TestAppContext) {
         let (list, heard, cx) = list(cx);
         click("saved-search-0", cx);
-        let expected = Filters {
-            pills: vec![Filter::new("is", "open"), Filter::new("label", "bug")],
-            text: String::new(),
-        };
+        let expected = Filters::new(
+            vec![Filter::new("is", "open"), Filter::new("label", "bug")],
+            "",
+        );
         assert!(matches!(
             heard.borrow().as_slice(),
             [SavedSearchesEvent::Chosen(filters)] if *filters == expected
@@ -510,11 +511,11 @@ mod tests {
         let shown = Filters::from_query("+bug open", &kinds());
         cx.update(|_, cx| list.update(cx, |list, cx| list.show_filters(&shown, cx)));
         assert_eq!(list.read_with(cx, |list, _| list.selected()), Some(0));
-        assert!(!list.read_with(cx, |list, _| list.can_save()));
+        assert!(!list.read_with(cx, |list, _| list.has_unsaved_search()));
         let shown = Filters::from_query("+bug open flaky", &kinds());
         cx.update(|_, cx| list.update(cx, |list, cx| list.show_filters(&shown, cx)));
         assert_eq!(list.read_with(cx, |list, _| list.selected()), None);
-        assert!(list.read_with(cx, |list, _| list.can_save()));
+        assert!(list.read_with(cx, |list, _| list.has_unsaved_search()));
     }
 
     #[gpui_kit::test]

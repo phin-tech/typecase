@@ -3,6 +3,35 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+Typecase now follows gpui-kit's Coding Guide, which `AGENTS.md` sets out as Typecase does it. Most of this is
+breaking, for the apps to follow once.
+
+### Changed
+
+- Every public struct whose fields are all public is `#[non_exhaustive]`, so a field added later breaks no app. Build
+  them with their constructors and builder methods, which each now has: `AgentSetup::new(briefing, folder, agent,
+  wording)` with `.command(..)`, `.conversations(..)`, `.acp(..)`, `.chosen(..)`, `.line_height(..)`, `.width(..)` and
+  `.place(..)`; `Briefing::new`, `Server::new(..).args(..).agent_variable(..)`, `AcpAgent::new(..).args(..).env(..)`,
+  `Place::new`, `Session::begun`, `Setting::new(..).current(..)`, `Choice::new(..).description(..).provider(..)`,
+  `Chosen::new`, `Wording::english(..).translated(..)`, `Preset::new`, `Shortcut::new`, `Beat::new`,
+  `ThemeSettings::new`, `Filters::new`, `Filter::new(..).negated(..).op(..)`, `LineEdit::new(..).moves(..)`,
+  `TextObject::new`, `OverlayRow::new(..).bold(..).background(..)` and `Overlay::new`. Reading their fields is as it
+  was. `Moment` and `typecase_vim::Structure` stay plain structs.
+- The Agent panel no longer polls the app's agent as it draws: call `AgentPanel::agent_changed(cx)` after keeping
+  `AgentEvent::ChoseAgent`, or saving settings that change the agent or its ACP command, so the header asks the new
+  one what it offers. `look_at` takes `cx`, and asks to be drawn again only when the conversation showing changes.
+- The palette, help sheet, date and repeat prompts and quick add give focus back to what had it when the app drops
+  them, unless the app has moved it since. Refocusing on `Dismissed`, `Run` and `Chosen` is no longer needed.
+- Sizes are in rems, so the palette, help sheet, date prompt, filter bar's suggestions, theme picker and Settings
+  sidebar grow with the app's text size. They're as they were at the kit's own size. `Overlay::top` takes any length:
+  give it rems, as `.top(rems(7.5))`.
+- The modal editor's Normal mode block is the theme's caret colour, with the character on it in the theme's
+  background, unless the app gives its own: `set_cursor_colors(Some(CursorColors::new(block, character)))`.
+  `CursorColors::default` is gone; `CursorColors::from_theme` gives the theme's.
+- `SavedSearches::can_save` is `has_unsaved_search`.
+
 ## 0.20.1 — 2026-11-09
 
 ### Fixed

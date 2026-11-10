@@ -157,22 +157,17 @@ mod tests {
     use typecase_agent::{Choice, Setting, SettingKind};
 
     fn model() -> Setting {
-        let choice = |value: &str, name: &str, provider: &str| Choice {
-            value: value.into(),
-            name: name.into(),
-            description: None,
-            provider: Some(provider.into()),
-        };
-        Setting {
-            id: "model".into(),
-            name: "Model".into(),
-            kind: SettingKind::Model,
-            current: None,
-            choices: vec![
+        let choice =
+            |value: &str, name: &str, provider: &str| Choice::new(value, name).provider(provider);
+        Setting::new(
+            "model",
+            "Model",
+            SettingKind::Model,
+            vec![
                 choice("fireworks/ember-1", "Ember-1", "fireworks"),
                 choice("openai-codex/gpt-6.1-sol", "GPT-6.1 Sol", "openai-codex"),
             ],
-        }
+        )
     }
 
     #[test]

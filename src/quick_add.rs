@@ -29,6 +29,8 @@ pub struct QuickAdd {
     placeholder: String,
     input: String,
     focus: FocusHandle,
+    /// Gives focus back once it's dropped.
+    _held: Subscription,
 }
 
 impl EventEmitter<QuickAddEvent> for QuickAdd {}
@@ -45,7 +47,7 @@ impl QuickAdd {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let held = crate::overlay::hold_focus(&focus, window, cx);
         Self {
             kinds,
             date_keys: date_keys.into_iter().map(Into::into).collect(),
@@ -53,6 +55,7 @@ impl QuickAdd {
             placeholder: placeholder.to_string(),
             input: String::new(),
             focus,
+            _held: held,
         }
     }
 

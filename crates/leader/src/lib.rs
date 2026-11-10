@@ -110,6 +110,7 @@ impl Binding {
 
 /// An action in the tree and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Entry {
     /// The keys after the leader.
     pub keys: Vec<char>,
@@ -134,6 +135,7 @@ impl Entry {
 
 /// One line of the which-key panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Item {
     pub key: char,
     pub label: String,
@@ -142,6 +144,7 @@ pub struct Item {
 
 /// What the which-key panel shows at the current point in the tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Menu {
     /// The keys pressed so far after the leader.
     pub path: String,

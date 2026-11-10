@@ -41,6 +41,7 @@ pub enum AgentKind {
 /// An agent that speaks the Agent Client Protocol, by the command the person or the app gives: `gemini --acp`,
 /// `opencode acp`, or one [`registry::prepare`] made ready from the ACP registry.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AcpAgent {
     /// What it's called in the panel: `Gemini`.
     pub label: String,
@@ -52,8 +53,33 @@ pub struct AcpAgent {
     pub env: std::collections::BTreeMap<String, String>,
 }
 
+impl AcpAgent {
+    /// `command` run with no arguments, called `label` in the panel.
+    pub fn new(label: impl Into<String>, command: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            command: command.into(),
+            args: Vec::new(),
+            env: Default::default(),
+        }
+    }
+
+    /// Run with `args`.
+    pub fn args(mut self, args: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.args = args.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// With `value` for `name` in its environment, besides the panel's own.
+    pub fn env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.insert(name.into(), value.into());
+        self
+    }
+}
+
 /// The app's MCP server, which is all Claude Code may use.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Server {
     /// What it's called: its tools reach the agent as `mcp__<name>__<tool>`.
     pub name: String,
@@ -65,17 +91,52 @@ pub struct Server {
     pub agent_variable: Option<String>,
 }
 
+impl Server {
+    /// The server called `name`, served by `command` with no arguments.
+    pub fn new(name: impl Into<String>, command: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            command: command.into(),
+            args: Vec::new(),
+            agent_variable: None,
+        }
+    }
+
+    /// Served by the command with `args`.
+    pub fn args(mut self, args: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.args = args.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Given the agent's name in `variable`.
+    pub fn agent_variable(mut self, variable: impl Into<String>) -> Self {
+        self.agent_variable = Some(variable.into());
+        self
+    }
+}
+
 /// Everything an Agent needs to start: what to tell it about the app, and how to reach the app's MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Briefing {
     /// Appended to the agent's own system prompt.
     pub prompt: String,
     pub server: Server,
 }
 
+impl Briefing {
+    pub fn new(prompt: impl Into<String>, server: Server) -> Self {
+        Self {
+            prompt: prompt.into(),
+            server,
+        }
+    }
+}
+
 /// One conversation's session with an agent, so a conversation whose agent was ended goes on where it left off
 /// when it starts again.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Session {
     /// A UUID, which Claude Code requires and Pi and Pi in Go accept. An ACP agent names its own, said as
     /// [`Heard::Session`]; until it has, this one's unused.
@@ -90,6 +151,14 @@ impl Session {
         Session {
             id: uuid(),
             begun: false,
+        }
+    }
+
+    /// The session `id`, which the agent has begun, to resume.
+    pub fn begun(id: impl Into<String>) -> Session {
+        Session {
+            id: id.into(),
+            begun: true,
         }
     }
 }

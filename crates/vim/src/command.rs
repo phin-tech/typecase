@@ -56,9 +56,16 @@ pub enum Scope {
 
 /// A whole-line text object. `inner` leaves out the opening line and any surroundings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TextObject {
     pub scope: Scope,
     pub inner: bool,
+}
+
+impl TextObject {
+    pub fn new(scope: Scope, inner: bool) -> Self {
+        Self { scope, inner }
+    }
 }
 
 /// A named editor action. Keys resolve to these, and Scripts will invoke them too.
