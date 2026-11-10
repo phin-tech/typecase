@@ -10,7 +10,8 @@ A search box whose filters are pills, from Twisted Pair's Stream filter, made ge
 - Type `key:value` (or an alias, or a sigil like `+bug`) and pick from the suggestions; Tab or Return makes a pill.
   A bare word that could only begin a key (`pr`, which `priority:` starts with) is searched for on Return, unless
   the arrows chose a suggestion for it; Tab still takes the first.
-- `+ Filter` lists every kind's choices, checked when chosen. Clear empties it.
+- `+ Filter` lists the kinds, and each one's choices, checked when chosen. It stays open while choices go on and
+  off, so several are chosen at once, and closes at a click outside it or Escape. Clear empties it.
 - Return reads whatever's left: `key:value` words become pills, the rest is text to search for. A value that isn't
   one of a kind's choices stays typed, with the reason under the box.
 - `-key:value`, `!key:value` or `NOT key:value` makes a pill that leaves things out; `Filters::excluded` gives them.
@@ -51,6 +52,11 @@ use it and read text the way its bar does: Microfiche's Queries are read this wa
 What the filters mean is the app's: the bar only says which are set. `Filters::values("repo")` gives a kind's
 values; within a kind they usually mean any of them, and across kinds, all.
 
+For a menu on a value shown elsewhere, as a board's column or a group's heading: `Filters::only(filter)` keeps only
+that value of its kind, `also` lets it through beside those named (or, with none of its kind named, only stops leaving
+it out), and `hide` leaves it out. `Filters::keeps(&filter)` says whether the filters let a value through, for showing
+only the groups they keep. Values match whatever their case. Put the result back with `FilterBar::set_filters`.
+
 ### Saved searches
 
 `typecase::SavedSearches` is a sidebar list of named searches. Each is kept as the text `Filters::query()` writes
@@ -78,6 +84,38 @@ cx.subscribe_in(&saved, window, |this, _, event, window, cx| match event {
 .detach();
 // And where the bar says it changed:
 FilterBarEvent::Changed(filters) => this.saved.update(cx, |saved, cx| saved.show_filters(filters, cx)),
+```
+
+## Zoom and pan
+
+For a part that's a canvas or a board, as Corkboard's cork board is:
+
+- `typecase::zoom::Zoomed::new(zoom, child)` lays `child` out and paints it with the rem `zoom` times the window's, so
+  its text grows with what's sized in rems around it. Sizes the app works out in pixels from the rem use
+  `window.rem_size() * zoom`, read outside the part.
+- `zoom::step(zoom, 1)` and `step(zoom, -1)` go through the steps ⌘= and ⌘- take, between `zoom::OUT_MOST` and
+  `IN_MOST`, and `step(zoom, 0)` back to 1. `zoom::wheel(zoom, &event, line_height)` is the zoom a scroll with ⌘ or ⌃
+  makes, or none without, when the scroll is the part's to scroll; `zoom::pinch(zoom, &event)` is a trackpad's.
+- `typecase::pan::Pan::start(position, &scroll)`, as the mouse goes down on the part's background, and
+  `pan.follow(position, &scroll)` as it moves, scroll the part with the mouse within its edges. The open hand
+  (`cursor_grab`, then `cursor_grabbing` while held) and what counts as background are the app's.
+
+```rust
+div()
+    .id("board")
+    .overflow_scroll()
+    .track_scroll(&self.scroll)
+    .child(typecase::zoom::Zoomed::new(
+        self.zoom,
+        // On what's inside, which hears the wheel before the scrolling part does, so a zoom doesn't scroll too.
+        self.cards(cx).on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+            if let Some(zoom) = typecase::zoom::wheel(this.zoom, event, window.line_height()) {
+                cx.stop_propagation();
+                this.zoom = zoom;
+                cx.notify();
+            }
+        })),
+    ))
 ```
 
 ## Leader menu

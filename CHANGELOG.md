@@ -3,6 +3,22 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- `typecase::zoom`: `Zoomed` draws what it wraps with the rem scaled, so a canvas or a board zooms with its text,
+  and `step`, `wheel` and `pinch` give the zoom ⌘= and ⌘-, ⌘ with the wheel, and a pinch make, between `OUT_MOST`
+  and `IN_MOST`. From Corkboard's board.
+- `typecase::pan::Pan` moves around a scrolling part held and dragged, within its edges. From Corkboard's board.
+- `Filters::only`, `also` and `hide`, for a menu on a value shown elsewhere, as a board's column, and `Filters::keeps`,
+  whether the filters let a value through. From Corkboard's column filters.
+
+### Changed
+
+- `+ Filter` is a list that stays open while a kind's choices go on and off, so several are chosen at once, rather
+  than a menu that closed at each one. It closes at a click outside it or Escape. Apps change nothing.
+
 ## 0.22.1 — 2026-11-10
 
 ### Added
