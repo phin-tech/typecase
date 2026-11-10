@@ -1,0 +1,14 @@
+[package]
+name = "typecase-drive"
+description = "Driving a GPUI app from outside, with no UI dependency: the commands `typecase::driver` answers on its socket, and `typecase-drive`, which sends them and turns a recording into a GIF or MP4."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "typecase-drive"
+path = "src/main.rs"

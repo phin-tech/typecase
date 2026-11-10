@@ -3,6 +3,17 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- `typecase::driver`, with the `driver` feature: the app answers commands on a Unix socket while it runs, hidden,
+  for shots, demos and agents. It does keys, typing, clicks on a point, an element's id or its accessible label,
+  shots of a window, recordings with a pointer drawn in, actions run by name, and lists of the windows, the
+  elements observed and the actions available.
+- `typecase-drive`, with no UI dependency: the commands, and a binary that sends them, runs scripts of them, and
+  records a script as a GIF or an MP4 (`demo`).
+
 ## 0.20.1 — 2026-11-09
 
 ### Fixed

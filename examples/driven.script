@@ -1,0 +1,7 @@
+# A demo of the driven example: type a name, then click the button by its label and by its id.
+wait
+type Sam
+wait
+click Add one
+click:#add wait
+move:40,40 wait

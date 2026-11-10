@@ -7776,10 +7776,13 @@ dependencies = [
  "futures",
  "gpui-cn-terminal",
  "gpui-kit",
+ "image",
  "serde",
  "serde_json",
+ "tracing",
  "typecase-agent",
  "typecase-dates",
+ "typecase-drive",
  "typecase-leader",
  "typecase-query",
 ]
@@ -7799,6 +7802,10 @@ version = "0.20.1"
 dependencies = [
  "chrono",
 ]
+
+[[package]]
+name = "typecase-drive"
+version = "0.20.1"
 
 [[package]]
 name = "typecase-keychain"

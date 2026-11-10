@@ -28,12 +28,20 @@ typecase-leader = { path = "crates/leader", version = "0.20.1" }
 typecase-query = { path = "crates/query", version = "0.20.1" }
 typecase-dates = { path = "crates/dates", version = "0.20.1" }
 typecase-agent = { path = "crates/agent", version = "0.20.1" }
+# With the `driver` feature: the commands the driver answers.
+typecase-drive = { path = "crates/drive", version = "0.20.1", optional = true }
 # For the Agent panel: its agent's output, read on a thread of its own, reaches the app through a channel.
 futures = "0.3"
 # The same pinned GPUI snapshot as the apps that use it; bump them together.
 gpui-kit = "=0.9.0"
 # With the `serde` feature: saving ThemeSettings.
 serde = { version = "1", features = ["derive"], optional = true }
+# With the `driver` feature: saving frames, in the same version GPUI draws them with.
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+# With the `driver` feature: an action's fields, as `action` is given them.
+serde_json = { version = "1", optional = true }
+# With the `driver` feature: what the driver tells the log.
+tracing = { version = "0.1", optional = true }
 # With the `terminal` feature: gpui-cn's terminal on libghostty-vt, vendored. Building it needs Zig 0.17.
 gpui-cn-terminal = { path = "vendor/gpui-cn-terminal", version = "0.8.0", optional = true }
 
@@ -42,6 +50,9 @@ gpui-cn-terminal = { path = "vendor/gpui-cn-terminal", version = "0.8.0", option
 serde = ["dep:serde"]
 # A terminal on libghostty-vt, and a scripted one to show a command line. Building it needs Zig 0.17 on the PATH.
 terminal = ["dep:gpui-cn-terminal"]
+# Driving the app from a Unix socket, for shots, demos and agents: `typecase::driver`. It turns on gpui-kit's
+# `test-support`, so keep it out of a released build.
+driver = ["gpui-kit/test-support", "dep:typecase-drive", "dep:image", "dep:serde_json", "dep:tracing"]
 
 [dev-dependencies]
 gpui-kit = { version = "=0.9.0", features = ["test-support"] }
@@ -62,3 +73,7 @@ gpui-base = { path = "vendor/gpui-base" }
 [[example]]
 name = "terminal"
 required-features = ["terminal"]
+
+[[example]]
+name = "driven"
+required-features = ["driver"]
