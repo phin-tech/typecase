@@ -481,10 +481,24 @@ fn main() {
             }),
             ..TitleBar::window_options()
         };
+        // With the driver, a script runs the tour in a hidden window: see examples/tour.script.
+        #[cfg(feature = "driver")]
+        let driven = std::env::var("TYPECASE_DRIVER_SOCKET").ok();
+        #[cfg(feature = "driver")]
+        let options = WindowOptions {
+            show: driven.is_none(),
+            focus: driven.is_none(),
+            ..options
+        };
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Notes::new(window, cx))
         })
         .expect("the window opens");
+        #[cfg(feature = "driver")]
+        if let Some(socket) = driven {
+            typecase::driver::serve(socket, cx).expect("the driver listens");
+            return;
+        }
         cx.activate(true);
     });
 }

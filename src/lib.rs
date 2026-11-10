@@ -5,6 +5,9 @@
 //!   no UI dependency.
 //! - [`date_prompt`]: a calendar with a line to type a date into, as `fri 3pm` or `+2w`. Reading what's typed is
 //!   `typecase-dates`, which has no UI dependency.
+//! - [`driver`] (feature `driver`): driving the app from a Unix socket while it runs, hidden: keys, typing, clicks
+//!   on an element's id or label, shots and recordings for demos. The commands are `typecase-drive`'s, which has
+//!   no UI dependency, and whose binary sends them.
 //! - [`filter_bar`]: a search box whose filters are pills, with suggestions as you type and a `+ Filter` menu.
 //! - [`help`]: a sheet of every shortcut, in sections from the leader tree and the app, narrowed by typing.
 //! - [`leader`]: a Spacemacs-style leader menu and its which-key panel. The menu itself is `typecase-leader`,
@@ -40,6 +43,8 @@
 
 pub mod agent;
 pub mod date_prompt;
+#[cfg(feature = "driver")]
+pub mod driver;
 pub mod filter_bar;
 pub mod font_picker;
 pub mod help;

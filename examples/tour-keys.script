@@ -1,0 +1,11 @@
+# The tour by keyboard alone, with each key shown as it's pressed: Return goes on, ← goes back, S stars the note.
+wait:900
+enter wait:700
+enter wait:700
+left wait:700
+enter wait:700
+click:#new wait:900
+enter wait:700
+s wait:1000
+enter wait:700
+enter wait:1200

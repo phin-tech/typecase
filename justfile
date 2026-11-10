@@ -5,6 +5,8 @@ check:
     cargo clippy --all-targets --features serde -- -D warnings
     cargo test --workspace
     cargo test --features serde --test theme
+    cargo clippy --all-targets --features driver -- -D warnings
+    cargo test --features driver --lib driver
     just check-terminal
 
 # The vendored gpui-base's own tests of the patch. Slow the first time: it builds the kit's test dependencies.

@@ -691,11 +691,54 @@ let terminal = cx.new(|cx| ScriptedTerminal::new(script, window, cx));
 `cargo run --example terminal --features terminal` plays a pretend notes app's commands, over and over; its Shell
 button swaps in your own shell.
 
+## Driver
+
+`typecase::driver`, with the `driver` feature, lets a script drive the app while it runs: keys, typing, clicks,
+shots, and recordings that become a GIF or an MP4. The windows can stay hidden. The driver draws them itself, so
+nothing takes focus and no screen recording permission is needed. The feature turns on gpui-kit's `test-support`,
+so keep it out of the build you release.
+
+```rust
+#[cfg(feature = "driver")]
+if let Ok(socket) = std::env::var("MYAPP_DRIVER") {
+    typecase::driver::serve(socket, cx)?; // after the first window opens
+}
+```
+
+`typecase-drive`, which has no UI dependency, sends one command a line and prints the answer:
+
+```sh
+typecase-drive --socket app.sock --wait 30 elements   # waits for the app first
+typecase-drive --socket app.sock cmd-k type:inbox enter wait
+typecase-drive --socket app.sock click Save changes    # by accessible label; #save by id; 120,40 by point
+typecase-drive --socket app.sock shot out.png
+typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
+```
+
+- A line is steps (`j`, `cmd-k`, `click:X,Y`, `click:#id`, `cmd-click:…`, `right-click:…`, `move:…`, `type:word`,
+  `wait`, `wait:250`), written as the apps' `*_KEYS` are, or a command: `click <target>`, `type <text>`,
+  `shot <file>`, `record <folder> [fps]` and `stop`, `windows`, `window <n|newest>`, `elements`,
+  `action <name> [json]`, `actions`, `reduce-motion on|off`, `transcript <file|stop>` and `quit`. `help` lists them.
+- Commands act on the newest window, or the one `window` chose. Points are the window's, half a 2x frame's pixels.
+- An id or label is what gpui-kit's test support observes: the kit's components already, an app's own elements
+  with `.test_support()`, which does nothing in other builds. `elements` lists them, with roles, labels, values
+  and bounds, and `actions` lists what the focused element can run, with its keys.
+- A recording keeps the app's pace and draws a pointer where the last click or move left it. Clicks glide it there,
+  and typing goes a character at a time, so a viewer can follow. The keys pressed show in a pill at the foot of
+  the frame as macOS writes them (`⌘K  inbox  ↩`), in San Francisco from the system, and fade a moment after. `demo` records a script (one command a line, `#` for a
+  comment) and makes the video with ffmpeg, or the GIF with gifski if it's installed, at half the window's scale.
+- `transcript <file>` adds each command that does something to the app to the file, as it's done, so a session
+  driven by hand becomes a script to `run` or `demo` again. What only looks (`elements`, `shot`) is left out, and
+  so is a command that failed.
+- A hidden window doesn't hear the system appearance change, so give the app light or dark when it starts.
+- `cargo run --example driven --features driver` is a small window to try it on, with `examples/driven.script`.
+  The tour example takes the driver too, with `TYPECASE_DRIVER_SOCKET` set: `examples/tour*.script` are its demos.
+
 ## Using it
 
 ```toml
 typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" }
-# With the terminal, which needs Zig 0.17 to build: features = ["terminal"]
+# With the terminal, which needs Zig 0.17 to build: features = ["terminal"]; with the driver: features = ["driver"]
 typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
 typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
 typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
@@ -704,6 +747,7 @@ typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.gi
 typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # macOS
 typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
 typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" }
+typecase-drive = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to
