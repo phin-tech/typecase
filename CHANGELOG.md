@@ -3,7 +3,7 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
-## Unreleased
+## 0.21.0 — 2026-11-10
 
 Typecase now follows gpui-kit's Coding Guide, which `AGENTS.md` sets out as Typecase does it. Most of this is
 breaking, for the apps to follow once.

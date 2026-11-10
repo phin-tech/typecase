@@ -694,16 +694,16 @@ button swaps in your own shell.
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" }
 # With the terminal, which needs Zig 0.17 to build: features = ["terminal"]
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
-typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
-typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
-typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # macOS
-typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" } # headless
-typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.20.1" }
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
+typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
+typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # macOS
+typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" } # headless
+typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.21.0" }
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to
