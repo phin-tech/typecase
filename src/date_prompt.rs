@@ -14,7 +14,7 @@ use gpui_kit::*;
 use typecase_dates::{Moment, days_in_month, month_name, resolve_date};
 
 const WEEKDAYS: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-const CELL: Pixels = px(32.);
+const CELL: Rems = rems(2.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateEvent {
@@ -33,6 +33,8 @@ pub struct DatePrompt {
     input: String,
     clearable: bool,
     focus: FocusHandle,
+    /// Gives focus back once it's dropped.
+    _held: Subscription,
 }
 
 impl EventEmitter<DateEvent> for DatePrompt {}
@@ -49,7 +51,7 @@ impl DatePrompt {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let held = crate::overlay::hold_focus(&focus, window, cx);
         Self {
             title: title.to_string(),
             now,
@@ -57,6 +59,7 @@ impl DatePrompt {
             input: String::new(),
             clearable,
             focus,
+            _held: held,
         }
     }
 
@@ -124,7 +127,7 @@ impl DatePrompt {
             div()
                 .id(("day", cell as usize))
                 .w(CELL)
-                .h(px(22.))
+                .h(rems(1.375))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -177,7 +180,7 @@ impl Render for DatePrompt {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .w(px(350.))
+            .w(rems(21.875))
             .flex()
             .flex_col()
             .bg(cx.theme().background)

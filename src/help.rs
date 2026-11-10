@@ -11,20 +11,31 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use typecase_leader::Binding;
 
-const WIDTH: Pixels = px(840.);
-const KEY_WIDTH: Pixels = px(110.);
+const WIDTH: Rems = rems(52.5);
+const KEY_WIDTH: Rems = rems(6.875);
 const COLUMNS: usize = 3;
 
 /// A key and what it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Shortcut {
     /// As written for people: `cmd-k` or `SPC f s`.
     pub keys: String,
     pub description: String,
 }
 
+impl Shortcut {
+    pub fn new(keys: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            keys: keys.into(),
+            description: description.into(),
+        }
+    }
+}
+
 /// Shortcuts under a title.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Section {
     pub title: String,
     pub shortcuts: Vec<Shortcut>,
@@ -148,6 +159,8 @@ pub struct KeyHelp {
     query: String,
     columns: usize,
     focus: FocusHandle,
+    /// Gives focus back once it's dropped.
+    _held: Subscription,
 }
 
 impl EventEmitter<HelpEvent> for KeyHelp {}
@@ -161,13 +174,14 @@ impl KeyHelp {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let held = crate::overlay::hold_focus(&focus, window, cx);
         Self {
             title: title.to_string(),
             sections,
             query: String::new(),
             columns: COLUMNS,
             focus,
+            _held: held,
         }
     }
 
@@ -289,7 +303,7 @@ impl Render for KeyHelp {
             .child(
                 div()
                     .id("key-help-sections")
-                    .max_h(px(560.))
+                    .max_h(rems(35.))
                     .overflow_y_scroll()
                     .p_5()
                     .flex()

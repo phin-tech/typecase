@@ -8,6 +8,7 @@ use crate::{Filter, Kind, named, words};
 
 /// What a quick-add line says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Capture {
     /// The words that are neither a date nor a filter: `Pay rent`.
     pub title: String,

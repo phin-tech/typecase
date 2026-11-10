@@ -36,6 +36,8 @@ pub struct RepeatPrompt {
     highlighted: usize,
     clearable: bool,
     focus: FocusHandle,
+    /// Gives focus back once it's dropped.
+    _held: Subscription,
 }
 
 impl EventEmitter<RepeatEvent> for RepeatPrompt {}
@@ -51,7 +53,7 @@ impl RepeatPrompt {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let held = crate::overlay::hold_focus(&focus, window, cx);
         let listed = current.and_then(|current| CHOICES.iter().position(|c| *c == current));
         Self {
             title: title.to_string(),
@@ -63,6 +65,7 @@ impl RepeatPrompt {
             highlighted: listed.unwrap_or(0),
             clearable: current.is_some(),
             focus,
+            _held: held,
         }
     }
 

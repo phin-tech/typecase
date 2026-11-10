@@ -15,6 +15,7 @@ use crate::AgentKind;
 
 /// Something an agent lets be chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Setting {
     /// What the agent calls it, to change it by: `model`, `reasoning_effort`.
     pub id: String,
@@ -24,6 +25,30 @@ pub struct Setting {
     /// The value chosen now; none for the agent's own, unsaid, as Claude Code's model before one's chosen.
     pub current: Option<String>,
     pub choices: Vec<Choice>,
+}
+
+impl Setting {
+    /// The setting the agent calls `id`, shown as `name`, with `choices` and the agent's own value chosen.
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        kind: SettingKind,
+        choices: Vec<Choice>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind,
+            current: None,
+            choices,
+        }
+    }
+
+    /// With `value` chosen now.
+    pub fn current(mut self, value: impl Into<String>) -> Self {
+        self.current = Some(value.into());
+        self
+    }
 }
 
 /// What a [`Setting`] is for, so the panel knows the model from the effort.
@@ -40,6 +65,7 @@ pub enum SettingKind {
 
 /// One of a [`Setting`]'s values.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Choice {
     pub value: String,
     pub name: String,
@@ -47,6 +73,28 @@ pub struct Choice {
     /// Whose it is, for a model: `fireworks`, `openai-codex`. Taken from a `provider/model` value, or else the
     /// group the agent put it in; none when neither says.
     pub provider: Option<String>,
+}
+
+impl Choice {
+    /// `value`, shown as `name`, with no description or provider.
+    pub fn new(value: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            name: name.into(),
+            description: None,
+            provider: None,
+        }
+    }
+
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = Some(provider.into());
+        self
+    }
 }
 
 /// The provider a `provider/model` value names, if it does.
@@ -57,6 +105,7 @@ fn provider_of(value: &str) -> Option<String> {
 
 /// What the person chose for an agent: kept by the app, and given to each conversation with it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Chosen {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -65,6 +114,11 @@ pub struct Chosen {
 }
 
 impl Chosen {
+    /// `model` and `effort` chosen; none is the agent's own.
+    pub fn new(model: Option<String>, effort: Option<String>) -> Self {
+        Self { model, effort }
+    }
+
     /// What's chosen for settings of `kind`.
     pub fn of(&self, kind: SettingKind) -> Option<&str> {
         match kind {

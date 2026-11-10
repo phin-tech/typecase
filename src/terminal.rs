@@ -65,9 +65,20 @@ enum Step {
 
 /// Bytes for the terminal, and how long to wait before writing them.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Beat {
     pub after: Duration,
     pub bytes: String,
+}
+
+impl Beat {
+    /// Writes `bytes` once `after` has gone by.
+    pub fn new(after: Duration, bytes: impl Into<String>) -> Self {
+        Self {
+            after,
+            bytes: bytes.into(),
+        }
+    }
 }
 
 impl Default for Script {
@@ -259,6 +270,7 @@ pub struct ScriptedTerminal {
     done: bool,
     playing: Option<Task<()>>,
     _unread: Task<()>,
+    _terminal: Subscription,
 }
 
 impl ScriptedTerminal {
@@ -283,7 +295,7 @@ impl ScriptedTerminal {
                 cx,
             )
         });
-        cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
+        let redrawn = cx.observe(&terminal, |_, _, cx| cx.notify());
         // The keys typed into it go nowhere, but they're taken off the queue so it doesn't grow.
         let unread = {
             let peer = peer.clone();
@@ -302,6 +314,7 @@ impl ScriptedTerminal {
             done: false,
             playing: None,
             _unread: unread,
+            _terminal: redrawn,
         };
         this.replay(cx);
         this

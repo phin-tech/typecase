@@ -62,7 +62,7 @@ and read again when it's chosen, so a saved `due:<fri` means the next Friday, as
 - Click a search to choose it, double-click to rename it, drag it to move it. Its context menu has Rename, Move
   Up, Move Down and Remove. `add`, `rename`, `move_to`, `remove` and `choose` do the same from code.
 
-Keeping them is the app's: it gives the list as plain `SavedSearch { name, query }` and hears every change.
+Keeping them is the app's: it gives the list as plain `SavedSearch::new(name, query)`s and hears every change.
 
 ```rust
 use typecase::{FilterBarEvent, SavedSearch, SavedSearches, SavedSearchesEvent};
@@ -261,7 +261,11 @@ use typecase::overlay;
 })
 ```
 
-`.top(px(120.))` moves it down, and `.center()` puts it in the middle of the window, as a dialog.
+`.top(rems(7.5))` moves it down, and `.center()` puts it in the middle of the window, as a dialog.
+
+Tab and Shift-Tab stay in the card while it's open. Each card takes focus as it's made, and once the app drops it,
+focus goes back to what had it before, unless the app has put it somewhere else by then. An app that wants focus back
+where it was needn't do anything on `Dismissed`, `Run` or `Chosen`; one that wants it elsewhere moves it there.
 
 ## Keyboard help
 
@@ -442,7 +446,8 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   it's on, what the app shows, the general one's name) and the panel makes switch when clicked.
 - **The agent chosen in the header**, with `offer_agents(true)`: the agent's name becomes a menu of them all, an
   ACP agent by the name the app's settings give it, and choosing one says `AgentEvent::ChoseAgent` for the app to
-  keep, so `AgentSetup::agent` gives it from the next message on.
+  keep, so `AgentSetup::agent` gives it from the next message on. The app then calls `agent_changed`, as it does whenever
+  its settings change the agent, so the header asks the new one what it offers.
 - **Model and effort before the first message**: the panel asks the agent what it offers as it's shown, off the
   main thread (`typecase_agent::offered`, which starts an ACP agent, begins a session, reads its options and ends it),
   so its menus are there to choose from at once. A choice made before the agent starts is sent as it does, even to a
@@ -452,22 +457,24 @@ headless and signed in as they are, so it's paid for as their own use of it is.
 ```rust
 use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Place, Server, Side, Wording};
 
-let panel = cx.new(|cx| AgentPanel::new(AgentSetup {
-    briefing: Briefing { prompt, server: Server { name: "app".into(), command: binary.clone(),
-        args: vec!["mcp".into()], agent_variable: Some("APP_AGENT".into()) } },
-    command: Some(("app".into(), binary.into())),
-    folder: caches.join("agent"),
-    conversations: Some(config.join("conversations")),
-    agent: Rc::new(|cx| settings(cx).agent),
-    acp: Some(Rc::new(|cx| settings(cx).acp_agent.clone())), // for AgentKind::Acp, or None
-    chosen: Some(Rc::new(|cx, agent| settings(cx).chosen(agent))), // as AgentEvent::Chose said, or None
-    wording: Wording::english("Ask about this Note…", "All Notes", "Ask %{agent} about %{topic}.",
+let server = Server::new("app", binary.clone()).args(["mcp"]).agent_variable("APP_AGENT");
+let setup = AgentSetup::new(
+    Briefing::new(prompt, server),
+    caches.join("agent"),
+    |cx| settings(cx).agent,
+    Wording::english("Ask about this Note…", "All Notes", "Ask %{agent} about %{topic}.",
         "Ask %{agent} about any Note.", "Answering… ⌘. stops"),
-    line_height: 1.75,
-    width: None,
-    place: Place { side: Side::Right, floating: true },
-}, window, cx));
-panel.update(cx, |panel, _| panel.look_at(Some("plan.md".into()))); // as the app draws
+)
+.command("app", binary)
+.conversations(config.join("conversations"))
+.acp(|cx| settings(cx).acp_agent.clone()) // for AgentKind::Acp
+.chosen(|cx, agent| settings(cx).chosen(agent)) // as AgentEvent::Chose said
+.line_height(1.75)
+.place(Place::new(Side::Right, true));
+let panel = cx.new(|cx| AgentPanel::new(setup, window, cx));
+panel.update(cx, |panel, cx| panel.look_at(Some("plan.md".into()), cx)); // as the app draws
+// After keeping AgentEvent::ChoseAgent, or saving settings that change the agent or its ACP command:
+panel.update(cx, |panel, cx| panel.agent_changed(cx));
 ```
 
 `AgentEvent::Link` brings back links in an answer to the app's own things (links to the web open by themselves),
@@ -610,7 +617,7 @@ use typecase::settings::Choice;
 Choice::new("refresh", ["1 min", "3 min", "5 min"], Some(1))
     .on_choose(|at, window, cx| set_refresh(at, window, cx));
 
-let presets = vec![Preset { key: "app".into(), label: "The app's font".into(), face: theme.font_family.clone() }];
+let presets = vec![Preset::new("app", "The app's font", theme.font_family.clone())];
 let picker = cx.new(|cx| FontPicker::new(presets, Some(Font::Preset("app".into())), window, cx));
 cx.subscribe_in(&picker, window, |_, _, FontPickerEvent::Chose(font), window, cx| keep(font, window, cx));
 ```
@@ -729,8 +736,7 @@ A name that isn't installed, or is for the other mode, falls back to Typecase's.
 use typecase::theme::{self, Appearance, ThemeSettings};
 
 theme::init(cx);
-theme::apply(ThemeSettings { appearance: Appearance::System, light: "Gruvppuccin Light".into(),
-    dark: "Nightbrew Cove".into() }, cx);
+theme::apply(ThemeSettings::new(Appearance::System, "Gruvppuccin Light", "Nightbrew Cove"), cx);
 theme::on_change(cx, |settings, cx| save(settings, cx)); // after any change, from code or the picker
 
 // In each window's root view, while it lives:

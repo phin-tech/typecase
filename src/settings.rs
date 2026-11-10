@@ -253,7 +253,7 @@ impl SettingsFrame {
 }
 
 impl Render for SettingsFrame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pages = self.sections.iter().cloned().map(Section::into_page);
         div()
             .size_full()
@@ -266,7 +266,7 @@ impl Render for SettingsFrame {
                 ))
                 .pages(pages)
                 .with_group_variant(GroupBoxVariant::Normal)
-                .sidebar_width(px(200.))
+                .sidebar_width(rems(12.5).to_pixels(window.rem_size()))
                 .default_selected_index(SelectIndex {
                     page_ix: self.shown,
                     group_ix: None,

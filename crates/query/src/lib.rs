@@ -13,6 +13,7 @@ pub use fuzzy::{Fuzzy, fuzzy_match, fuzzy_score};
 
 /// One kind of filter an app offers: `repo:`, `author:`, `is:`…
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Kind {
     /// What's typed before the colon: `repo`.
     pub key: String,
@@ -95,6 +96,7 @@ impl Kind {
 
 /// A value a kind of filter can take, and what it's called.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Choice {
     pub value: String,
     pub title: String,
@@ -150,6 +152,7 @@ impl Op {
 /// One filter: a kind's key and the value it's set to, or with `negated`, the value it mustn't be. `op` compares
 /// for an ordered kind; the value stays as written, so `fri` means whichever Friday is next when the app reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Filter {
     pub key: String,
     pub value: String,
@@ -182,6 +185,18 @@ impl Filter {
             ..Filter::new(key, value)
         }
     }
+
+    /// Leaving out what has the value, if `negated`.
+    pub fn negated(mut self, negated: bool) -> Filter {
+        self.negated = negated;
+        self
+    }
+
+    /// Comparing with the value by `op`.
+    pub fn op(mut self, op: Op) -> Filter {
+        self.op = op;
+        self
+    }
 }
 
 /// A word without the `-` or `!` that leaves out what it names, and whether it had one.
@@ -195,6 +210,7 @@ pub fn negation(word: &str) -> (bool, &str) {
 /// Text to search for: words that must all be found, and words that mustn't. A quoted phrase is one word; a word
 /// after `-`, `!` or `NOT` is one to leave out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Search {
     pub words: Vec<String>,
     pub excluded: Vec<String>,
@@ -260,12 +276,21 @@ pub const TEXT: &str = "text";
 
 /// Everything a filter bar says: its filters, and the text to search for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Filters {
     pub pills: Vec<Filter>,
     pub text: String,
 }
 
 impl Filters {
+    /// `pills`, and `text` to search for.
+    pub fn new(pills: Vec<Filter>, text: impl Into<String>) -> Self {
+        Self {
+            pills,
+            text: text.into(),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.pills.is_empty() && self.text.is_empty()
     }

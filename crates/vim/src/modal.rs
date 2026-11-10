@@ -59,6 +59,7 @@ struct Placing {
 
 /// What Placing has to show: the lines `first..=last`, and that they'd go before `gap`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Placement {
     pub first: usize,
     pub last: usize,
@@ -68,6 +69,7 @@ pub struct Placement {
 /// A selection as drawn: `(line, column)` ends with `end` exclusive, and whether the cursor
 /// is at the start rather than the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SelectionSpan {
     pub start: (usize, usize),
     pub end: (usize, usize),

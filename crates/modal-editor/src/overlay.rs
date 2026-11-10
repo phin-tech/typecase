@@ -6,12 +6,35 @@ use gpui_kit::*;
 
 /// A row of text in an overlay, drawn in place of one line.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct OverlayRow {
     pub text: SharedString,
     pub color: Hsla,
     pub bold: bool,
     /// Drawn behind the row, as for the cursor's line.
     pub background: Option<Hsla>,
+}
+
+impl OverlayRow {
+    /// `text` in `color`, regular, with nothing behind it.
+    pub fn new(text: impl Into<SharedString>, color: Hsla) -> Self {
+        Self {
+            text: text.into(),
+            color,
+            bold: false,
+            background: None,
+        }
+    }
+
+    pub fn bold(mut self, bold: bool) -> Self {
+        self.bold = bold;
+        self
+    }
+
+    pub fn background(mut self, background: Hsla) -> Self {
+        self.background = Some(background);
+        self
+    }
 }
 
 /// What an overlay shows.
@@ -34,12 +57,30 @@ impl PartialEq for OverlayContent {
 /// Something drawn over whole lines of the text. The lines keep their place, so it takes
 /// up exactly the rows they do.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Overlay {
     pub first_line: usize,
     pub last_line: usize,
     pub content: OverlayContent,
     /// Hides the lines beneath, where the content doesn't reach.
     pub background: Hsla,
+}
+
+impl Overlay {
+    /// `content` over the lines `first_line..=last_line`, on `background`.
+    pub fn new(
+        first_line: usize,
+        last_line: usize,
+        content: OverlayContent,
+        background: Hsla,
+    ) -> Self {
+        Self {
+            first_line,
+            last_line,
+            content,
+            background,
+        }
+    }
 }
 
 fn drawn_row(row: &OverlayRow, height: Pixels) -> impl IntoElement + use<> {

@@ -235,10 +235,9 @@ impl FilterBar {
                         .filter(|word| word.starts_with(bare))
                         .map(move |word| Suggestion {
                             label: format!("{not}{word}"),
-                            token: Some(query::token_id(&Filter {
-                                negated,
-                                ..Filter::new(&kind.key, word)
-                            })),
+                            token: Some(query::token_id(
+                                &Filter::new(&kind.key, word).negated(negated),
+                            )),
                             rest: String::new(),
                         })
                 });
@@ -260,11 +259,7 @@ impl FilterBar {
                 } else {
                     (query::Op::Is, typed)
                 };
-                let make = |value: &str| Filter {
-                    negated,
-                    op,
-                    ..Filter::new(&key, value)
-                };
+                let make = |value: &str| Filter::new(&key, value).negated(negated).op(op);
                 let not = if negated { "not " } else { "" };
                 let mut found: Vec<Suggestion> = query::matching(typed, &choices)
                     .into_iter()
@@ -349,11 +344,7 @@ impl FilterBar {
                     };
                     match resolved {
                         Ok(value) => {
-                            let filter = Filter {
-                                negated,
-                                op,
-                                ..Filter::new(&key, value)
-                            };
+                            let filter = Filter::new(&key, value).negated(negated).op(op);
                             if !filters.has(&filter) {
                                 filters.pills.push(filter);
                             }
@@ -503,7 +494,7 @@ impl FilterBar {
                 .top_full()
                 .mt_1()
                 .left_0()
-                .w(px(320.))
+                .w(rems(20.))
                 .p_1()
                 .gap_px()
                 .rounded(theme.radius)

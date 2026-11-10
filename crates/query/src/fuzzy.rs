@@ -12,6 +12,7 @@ type Step = (i64, Option<usize>);
 
 /// How well some text matched, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Fuzzy {
     /// Higher is better.
     pub score: i64,

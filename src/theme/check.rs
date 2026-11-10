@@ -78,6 +78,7 @@ fn luminance(color: Hsla) -> f64 {
 
 /// A pair of a theme's colours that reads at less than it needs, from [`check`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Problem {
     pub theme: SharedString,
     /// Which colours, such as `muted text on selected rows`.

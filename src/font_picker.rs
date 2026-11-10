@@ -19,6 +19,7 @@ pub enum Font {
 
 /// One of the app's own choices, listed above the installed families.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Preset {
     /// What the app knows it by, given back in [`Font::Preset`].
     pub key: SharedString,
@@ -26,6 +27,21 @@ pub struct Preset {
     pub label: SharedString,
     /// The family it's drawn in, in the list and on the button.
     pub face: SharedString,
+}
+
+impl Preset {
+    /// The choice the app knows as `key`, listed as `label` and drawn in `face`.
+    pub fn new(
+        key: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        face: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            face: face.into(),
+        }
+    }
 }
 
 /// A line in the list: its name, drawn in the face it names.

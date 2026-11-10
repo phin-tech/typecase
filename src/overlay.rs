@@ -7,6 +7,9 @@
 //! dialog's own bindings for them are off, so Return runs the palette's command and doesn't close anything, and
 //! Escape says the part's own `Dismissed`. Have that and `on_dismiss` do the same thing.
 //!
+//! Tab and Shift-Tab stay inside the part while it's open. Each part takes focus as it's made, and when the app drops
+//! it, focus goes back to what had it before, unless the app has put focus somewhere else by then.
+//!
 //! ```ignore
 //! .when_some(self.palette.clone(), |this, palette| {
 //!     this.child(overlay(palette).on_dismiss(cx.listener(|this, _, window, cx| this.close_palette(window, cx))))
@@ -19,15 +22,38 @@ use gpui_kit::base::Dialog;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// How far down the window a part sits unless the app says otherwise, as a ⌘K card does.
-const TOP: Pixels = px(80.);
+/// Focuses `focus`, a part's own, and gives focus back to what had it before once the part is dropped, if focus is
+/// still on the part or nowhere then. The part keeps the subscription for as long as it lives.
+pub(crate) fn hold_focus<T: 'static>(
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Subscription {
+    let before = window.focused(cx).filter(|before| before != focus);
+    focus.focus(window, cx);
+    let own = focus.clone();
+    cx.on_release_in(window, move |_, window, cx| {
+        let Some(before) = before else { return };
+        let still_here = match window.focused(cx) {
+            None => true,
+            Some(focused) => focused == own || own.contains_focused(window, cx),
+        };
+        if still_here {
+            before.focus(window, cx);
+        }
+    })
+}
+
+/// How far down the window a part sits unless the app says otherwise, as a ⌘K card does: 80px at the kit's own size,
+/// further at a larger one.
+const TOP: Rems = rems(5.);
 
 type Dismiss = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// Where the part sits in the window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Place {
-    Top(Pixels),
+    Top(DefiniteLength),
     Center,
 }
 
@@ -35,7 +61,7 @@ enum Place {
 pub fn overlay(content: impl IntoElement) -> Overlay {
     Overlay {
         content: content.into_any_element(),
-        place: Place::Top(TOP),
+        place: Place::Top(TOP.into()),
         on_dismiss: None,
     }
 }
@@ -49,9 +75,10 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    /// Sits `offset` from the top of the window, centred across it. 80px unless this says otherwise.
-    pub fn top(mut self, offset: Pixels) -> Self {
-        self.place = Place::Top(offset);
+    /// Sits `offset` from the top of the window, centred across it: `rems(5.)` unless this says otherwise. Give it in
+    /// rems, so it follows the app's text size.
+    pub fn top(mut self, offset: impl Into<DefiniteLength>) -> Self {
+        self.place = Place::Top(offset.into());
         self
     }
 
@@ -199,5 +226,99 @@ mod tests {
         cx.simulate_click(row.center(), Modifiers::none());
         assert_eq!(*said.borrow(), [PaletteEvent::Run("app.quit".into())]);
         assert_eq!(dismissed.get(), 0);
+    }
+
+    /// An app with its editor focused, which opens a palette and drops it when it's dismissed, focusing `other` then
+    /// if `move_focus` says to.
+    struct Editor {
+        editor: gpui_kit::FocusHandle,
+        other: gpui_kit::FocusHandle,
+        palette: Option<Entity<CommandPalette>>,
+        move_focus: bool,
+    }
+
+    impl Editor {
+        fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+            let palette = cx.new(|cx| CommandPalette::new("run", commands(), window, cx));
+            cx.subscribe_in(
+                &palette,
+                window,
+                |this, _, event: &PaletteEvent, window, cx| {
+                    if matches!(event, PaletteEvent::Dismissed) {
+                        this.palette = None;
+                        if this.move_focus {
+                            this.other.focus(window, cx);
+                        }
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+            self.palette = Some(palette);
+            cx.notify();
+        }
+    }
+
+    impl Render for Editor {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use gpui_kit::InteractiveElement as _;
+            use gpui_kit::prelude::FluentBuilder as _;
+            div()
+                .size_full()
+                .child(div().track_focus(&self.editor).child("the editor"))
+                .child(div().track_focus(&self.other).child("the list"))
+                .when_some(self.palette.clone(), |this, palette| {
+                    this.child(overlay(palette))
+                })
+        }
+    }
+
+    /// The editor focused with a palette open over it, after `escape`.
+    fn dismissed(
+        move_focus: bool,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Editor>, &mut VisualTestContext) {
+        cx.update(gpui_kit::init);
+        let made = Rc::new(RefCell::new(None));
+        let kept = made.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx: &mut Context<Root>| {
+            let editor = cx.new(|cx| Editor {
+                editor: cx.focus_handle(),
+                other: cx.focus_handle(),
+                palette: None,
+                move_focus,
+            });
+            *kept.borrow_mut() = Some(editor.clone());
+            Root::new(editor, window, cx)
+        });
+        let editor = made.borrow_mut().take().unwrap();
+        cx.update(|window, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.editor.focus(window, cx);
+                editor.open_palette(window, cx);
+            })
+        });
+        cx.run_until_parked();
+        let palette_focused = cx.update(|window, cx| {
+            !editor.read(cx).editor.is_focused(window) && editor.read(cx).palette.is_some()
+        });
+        assert!(palette_focused, "the palette took focus");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        (editor, cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_dropped_part_gives_focus_back(cx: &mut TestAppContext) {
+        let (editor, cx) = dismissed(false, cx);
+        let back = cx.update(|window, cx| editor.read(cx).editor.is_focused(window));
+        assert!(back, "the editor has focus again");
+    }
+
+    #[gpui_kit::test]
+    fn a_dropped_part_leaves_focus_where_the_app_put_it(cx: &mut TestAppContext) {
+        let (editor, cx) = dismissed(true, cx);
+        let other = cx.update(|window, cx| editor.read(cx).other.is_focused(window));
+        assert!(other, "the app's choice stands");
     }
 }

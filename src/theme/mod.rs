@@ -102,10 +102,26 @@ impl Appearance {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct ThemeSettings {
     pub appearance: Appearance,
     pub light: SharedString,
     pub dark: SharedString,
+}
+
+impl ThemeSettings {
+    /// Shows `light` or `dark` as `appearance` says.
+    pub fn new(
+        appearance: Appearance,
+        light: impl Into<SharedString>,
+        dark: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            appearance,
+            light: light.into(),
+            dark: dark.into(),
+        }
+    }
 }
 
 impl Default for ThemeSettings {
@@ -295,6 +311,7 @@ pub fn set_theme(mode: ThemeMode, name: impl Into<SharedString>, cx: &mut App) {
 
 /// A family of themes: one name, with a theme for light, dark, or both.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Family {
     pub name: SharedString,
     pub light: Option<SharedString>,
