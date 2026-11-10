@@ -17,7 +17,7 @@ use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InlineToken, Input, InputContent, InputEvent, InputState,
     MoveDown, MoveUp, Position,
 };
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -62,6 +62,8 @@ pub struct FilterBar {
     pick: usize,
     /// Why what was typed couldn't be read, until it's changed.
     error: Option<String>,
+    /// The kind whose choices `+ Filter` shows, by its key, or none while it lists the kinds.
+    adding: Option<String>,
     _input: Vec<Subscription>,
 }
 
@@ -92,6 +94,7 @@ impl FilterBar {
             moved: false,
             pick: 0,
             error: None,
+            adding: None,
             _input: vec![subscription],
         }
     }
@@ -508,43 +511,126 @@ impl FilterBar {
         .with_priority(1)
     }
 
-    /// `+ Filter`: each kind's choices, checked when chosen.
+    /// `+ Filter`: the kinds, and each one's choices, checked when chosen. Choosing one puts it on or takes it off
+    /// and leaves the list open, so several are chosen in one go; a click outside it or Escape closes it.
     fn add_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
-        let kinds = self.kinds.clone();
-        let choices = self.choices.clone();
-        let filters = self.filters.clone();
-        Button::new("add-filter")
-            .ghost()
-            .small()
-            .icon(IconName::Plus)
-            .label("Filter")
-            .dropdown_menu(move |mut menu: PopupMenu, window, cx| {
-                for kind in &kinds {
-                    let options = choices(&kind.key, cx);
-                    if options.is_empty() {
-                        continue;
+        Popover::new("add-filter")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("add-filter-button")
+                    .debug_selector(|| "add-filter-button".into())
+                    .ghost()
+                    .small()
+                    .icon(IconName::Plus)
+                    .label("Filter"),
+            )
+            .on_open_change({
+                let view = view.clone();
+                move |open, _, cx| {
+                    if !*open {
+                        view.update(cx, |this, cx| this.set_adding(None, cx));
                     }
-                    let (key, view, filters) = (kind.key.clone(), view.clone(), filters.clone());
-                    menu = menu.submenu(kind.label.clone(), window, cx, move |mut menu, _, _| {
-                        for choice in &options {
-                            let filter = Filter::new(&key, &choice.value);
-                            let view = view.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(choice.title.clone())
-                                    .checked(filters.has(&filter))
-                                    .on_click(move |_, window, cx| {
-                                        let filter = filter.clone();
-                                        view.update(cx, |this, cx| this.toggle(filter, window, cx));
-                                    }),
-                            );
-                        }
-                        menu
-                    });
                 }
-                menu
+            })
+            .content(move |_, _, cx| {
+                let bar = view.read(cx);
+                let rows = match &bar.adding {
+                    Some(key) => bar.choice_rows(key, &view, cx),
+                    None => bar.kind_rows(&view, cx),
+                };
+                v_flex()
+                    .id("add-filter-list")
+                    .min_w(rems(14.))
+                    .max_h(rems(24.))
+                    .overflow_y_scroll()
+                    .gap_px()
+                    .text_sm()
+                    .children(rows)
             })
     }
+
+    /// Shows the choices of the kind `key` in `+ Filter`, or with none, the kinds.
+    fn set_adding(&mut self, key: Option<String>, cx: &mut Context<Self>) {
+        if self.adding != key {
+            self.adding = key;
+            cx.notify();
+        }
+    }
+
+    /// `+ Filter`'s first list: each kind that has choices, which shows them.
+    fn kind_rows(&self, view: &Entity<Self>, cx: &App) -> Vec<AnyElement> {
+        self.kinds
+            .iter()
+            .filter(|kind| !(self.choices)(&kind.key, cx).is_empty())
+            .map(|kind| {
+                let (key, view) = (kind.key.clone(), view.clone());
+                menu_row(
+                    SharedString::from(format!("add-filter-kind-{}", kind.key)),
+                    cx,
+                )
+                .on_click(move |_, _, cx| {
+                    let key = key.clone();
+                    view.update(cx, |this, cx| this.set_adding(Some(key), cx));
+                })
+                .child(div().flex_1().child(kind.label.clone()))
+                .child(Icon::new(IconName::ChevronRight).small())
+                .into_any_element()
+            })
+            .collect()
+    }
+
+    /// `+ Filter`'s list for the kind `key`: back to the kinds, then each choice, checked when chosen.
+    fn choice_rows(&self, key: &str, view: &Entity<Self>, cx: &App) -> Vec<AnyElement> {
+        let label = self
+            .kinds
+            .iter()
+            .find(|kind| kind.key == key)
+            .map(|kind| kind.label.clone())
+            .unwrap_or_default();
+        let back = {
+            let view = view.clone();
+            menu_row("add-filter-back".into(), cx)
+                .on_click(move |_, _, cx| view.update(cx, |this, cx| this.set_adding(None, cx)))
+                .text_color(cx.theme().muted_foreground)
+                .child(Icon::new(IconName::ChevronLeft).small())
+                .child(label)
+                .into_any_element()
+        };
+        let choices = (self.choices)(key, cx).into_iter().map(|choice| {
+            let filter = Filter::new(key, &choice.value);
+            let checked = self.filters.has(&filter);
+            let view = view.clone();
+            menu_row(
+                SharedString::from(format!("add-filter-choice-{key}-{}", choice.value)),
+                cx,
+            )
+            .on_click(move |_, window, cx| {
+                let filter = filter.clone();
+                view.update(cx, |this, cx| this.toggle(filter, window, cx));
+            })
+            .child(div().w(rems(1.)).flex_none().when(checked, |mark| {
+                mark.child(Icon::new(IconName::Check).small())
+            }))
+            .child(choice.title.clone())
+            .into_any_element()
+        });
+        std::iter::once(back).chain(choices).collect()
+    }
+}
+
+/// A row of `+ Filter`'s list, lit under the pointer, as a menu's items are.
+fn menu_row(id: SharedString, cx: &App) -> Stateful<Div> {
+    let hover = cx.theme().accent;
+    h_flex()
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
+        .gap_2()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(move |row| row.bg(hover))
 }
 
 impl Render for FilterBar {
@@ -853,6 +939,48 @@ mod tests {
         cx.update(|window, cx| bar.update(cx, |bar, cx| bar.clear(window, cx)));
         assert!(filters(&bar, cx).is_empty());
         assert_eq!(said.borrow().len(), 4);
+    }
+
+    #[gpui_kit::test]
+    fn plus_filter_stays_open_while_several_of_a_kinds_choices_are_checked(
+        cx: &mut TestAppContext,
+    ) {
+        let (bar, _, cx) = bar(cx);
+        let click = |name: &'static str, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let at = cx
+                .debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} is drawn"));
+            cx.simulate_click(at.center(), gpui_kit::Modifiers::none());
+            cx.run_until_parked();
+        };
+        click("add-filter-button", cx);
+        click("add-filter-kind-repo", cx);
+        click("add-filter-choice-repo-phin-tech/redpen", cx);
+        click("add-filter-choice-repo-acme/api", cx);
+        assert_eq!(
+            filters(&bar, cx).pills,
+            [
+                Filter::new("repo", "phin-tech/redpen"),
+                Filter::new("repo", "acme/api")
+            ],
+            "both chosen in one go"
+        );
+        assert!(
+            cx.debug_bounds("add-filter-choice-repo-acme/api").is_some(),
+            "still open"
+        );
+        click("add-filter-choice-repo-acme/api", cx);
+        assert_eq!(
+            filters(&bar, cx).pills,
+            [Filter::new("repo", "phin-tech/redpen")],
+            "a checked one comes off again"
+        );
+        click("add-filter-back", cx);
+        assert!(
+            cx.debug_bounds("add-filter-kind-label").is_some(),
+            "back to the kinds"
+        );
     }
 
     #[gpui_kit::test]
