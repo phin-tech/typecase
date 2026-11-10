@@ -16,6 +16,8 @@ use typecase::theme;
 struct Counter {
     count: usize,
     name: Entity<InputState>,
+    /// The greeting follows the name as it's typed.
+    _name_changed: Subscription,
 }
 
 impl Render for Counter {
@@ -33,7 +35,7 @@ impl Render for Counter {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(div().text_xl().child(greeting))
-            .child(div().h(px(32.)).child(Input::new(&self.name)))
+            .child(div().h(rems(2.5)).child(Input::new(&self.name)))
             .child(format!("Added {} times", self.count))
             .child(
                 Button::new("add")
@@ -68,8 +70,12 @@ fn main() {
             let name = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
             name.update(cx, |name, cx| name.focus(window, cx));
             cx.new(|cx| {
-                cx.observe(&name, |_, _, cx| cx.notify()).detach();
-                Counter { count: 0, name }
+                let name_changed = cx.observe(&name, |_, _, cx| cx.notify());
+                Counter {
+                    count: 0,
+                    name,
+                    _name_changed: name_changed,
+                }
             })
         })
         .expect("the window opens");

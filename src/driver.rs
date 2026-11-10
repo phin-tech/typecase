@@ -43,8 +43,16 @@ struct Request {
 /// Listens on `socket` and does what each connection says, until the app quits.
 ///
 /// A file left at `socket` by an earlier run is replaced. Commands act on the newest window, or the one `window`
-/// chose, so the app should have opened its first window before a script starts.
+/// chose, so the app should have opened its first window before a script starts. It serves once an app: a second
+/// call is an error, since the first already answers for every window.
 pub fn serve(socket: impl Into<PathBuf>, cx: &mut App) -> std::io::Result<()> {
+    if cx.has_global::<Serving>() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "the driver is already serving this app",
+        ));
+    }
+    cx.set_global(Serving);
     let socket = socket.into();
     if let Some(folder) = socket.parent() {
         std::fs::create_dir_all(folder)?;
@@ -78,10 +86,10 @@ pub fn serve(socket: impl Into<PathBuf>, cx: &mut App) -> std::io::Result<()> {
             let quit = line == "quit";
             let answer = match Command::parse(&line) {
                 Ok(command) => {
-                    let acts = command.acts();
+                    let has_effect = command.has_effect();
                     let answer = driver.run(command, cx).await;
                     // Only what worked, so the transcript replays without stopping at a mistake.
-                    if acts && answer.is_ok() {
+                    if has_effect && answer.is_ok() {
                         driver.transcribe(&line);
                     }
                     answer
@@ -106,9 +114,15 @@ pub fn serve(socket: impl Into<PathBuf>, cx: &mut App) -> std::io::Result<()> {
             }
         }
     })
+    // The driver answers for the app as long as it runs, and `Serving` keeps it to one.
     .detach();
     Ok(())
 }
+
+/// Marks an app the driver serves, so it's served once.
+struct Serving;
+
+impl Global for Serving {}
 
 struct Driver {
     socket: PathBuf,
@@ -149,7 +163,7 @@ impl Driver {
         }
     }
 
-    fn recording(&self) -> bool {
+    fn is_recording(&self) -> bool {
         self.state.borrow().recording.is_some()
     }
 
@@ -290,7 +304,7 @@ impl Driver {
     async fn pause(&self, length: Duration, cx: &mut AsyncApp) {
         let started = Instant::now();
         // A recording draws its window itself, each frame.
-        let recording = self.recording();
+        let recording = self.is_recording();
         while started.elapsed() < length {
             if !recording {
                 redraw(cx);
@@ -302,7 +316,7 @@ impl Driver {
     }
 
     async fn step(self: &Rc<Self>, step: Step, cx: &mut AsyncApp) -> Answer {
-        let recording = self.recording();
+        let recording = self.is_recording();
         match step {
             Step::Key(key) => {
                 let keystroke = keystroke(&key)?;
@@ -398,7 +412,7 @@ impl Driver {
     /// takes as long however slowly frames are drawn.
     async fn glide(&self, to: Point<Pixels>, cx: &mut AsyncApp) -> Result<(), String> {
         let from = self.state.borrow().pointer;
-        let glides = self.recording() && from.is_some_and(|from| from != to);
+        let glides = self.is_recording() && from.is_some_and(|from| from != to);
         let from = from.unwrap_or(to);
         let started = Instant::now();
         loop {
@@ -451,7 +465,7 @@ impl Driver {
     }
 
     fn record(self: &Rc<Self>, folder: PathBuf, fps: u32, cx: &mut AsyncApp) -> Answer {
-        if self.recording() {
+        if self.is_recording() {
             return Err("already recording; `stop` first".into());
         }
         std::fs::create_dir_all(&folder)
@@ -789,7 +803,7 @@ fn draw_pointer(image: &mut RgbaImage, x: f32, y: f32, scale: f32) {
                     // Each sample, in points from the tip.
                     let ax = (px as f32 + (sx as f32 + 0.5) / SAMPLES as f32) / scale - x;
                     let ay = (py as f32 + (sy as f32 + 0.5) / SAMPLES as f32) / scale - y;
-                    let inside = inside(ax, ay);
+                    let inside = is_inside(ax, ay);
                     let distance = distance_to_edge(ax, ay);
                     if inside && distance > 0.55 {
                         black += 1;
@@ -814,7 +828,7 @@ fn draw_pointer(image: &mut RgbaImage, x: f32, y: f32, scale: f32) {
     }
 }
 
-fn inside(x: f32, y: f32) -> bool {
+fn is_inside(x: f32, y: f32) -> bool {
     // Each side, from a corner to the one before it, crossed by a ray going right from the point an odd number of
     // times when the point is inside.
     let before = ARROW.iter().cycle().skip(ARROW.len() - 1);

@@ -110,7 +110,7 @@ impl Step {
         } else {
             word.rsplit('-').next().unwrap_or(word)
         };
-        if key.chars().count() > 1 && !named_key(key) {
+        if key.chars().count() > 1 && !is_named_key(key) {
             // `cmd-type` held Command; `bogus-word` was only ever a word.
             let held = word[..word.len() - key.len()].trim_end_matches('-');
             let modifiers = [
@@ -136,7 +136,7 @@ impl Step {
 }
 
 /// Whether `key` is one of the keys GPUI names in words, such as `enter` or `f5`, and not a character.
-pub fn named_key(key: &str) -> bool {
+pub fn is_named_key(key: &str) -> bool {
     const NAMES: [&str; 17] = [
         "enter",
         "escape",
@@ -237,7 +237,7 @@ quit";
 impl Command {
     /// Whether the command does something to the app, and so belongs in a transcript: asking what's there, taking
     /// shots and recording don't.
-    pub fn acts(&self) -> bool {
+    pub fn has_effect(&self) -> bool {
         matches!(
             self,
             Self::Steps(_)
@@ -560,7 +560,7 @@ mod tests {
             "action a::B",
             "window 1",
         ] {
-            assert!(Command::parse(line).unwrap().acts(), "{line}");
+            assert!(Command::parse(line).unwrap().has_effect(), "{line}");
         }
         for line in [
             "elements",
@@ -570,7 +570,7 @@ mod tests {
             "stop",
             "help",
         ] {
-            assert!(!Command::parse(line).unwrap().acts(), "{line}");
+            assert!(!Command::parse(line).unwrap().has_effect(), "{line}");
         }
     }
 
