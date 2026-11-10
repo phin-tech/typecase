@@ -12,6 +12,7 @@
 //! - [`help`]: a sheet of every shortcut, in sections from the leader tree and the app, narrowed by typing.
 //! - [`leader`]: a Spacemacs-style leader menu and its which-key panel. The menu itself is `typecase-leader`,
 //!   which has no UI dependency.
+//! - [`pan`]: moving around a scrolling part by holding and dragging it, as a map or a canvas is moved.
 //! - [`overlay`]: a place over the window for a part that holds the keyboard, such as the palette, near the top
 //!   or in the middle, dismissed by a click outside it. It's gpui-kit's Dialog, with the part keeping its own keys.
 //! - [`palette`]: a command palette, finding the app's commands by a few letters of their names, with more lists the
@@ -38,6 +39,8 @@
 //!   such as Undo. They go by themselves, but not while the pointer is over them.
 //! - [`tour`]: a few steps that each point at a part of the window, dimming the rest, with a card beside it. A step
 //!   goes on with Next, with a click on what it points at, or when the app says the person did what it asks.
+//! - [`zoom`]: zooming a part of a window with its text, as a canvas or a board is zoomed, with the steps ⌘= and ⌘-
+//!   go through and what ⌘ with the wheel and a pinch do.
 //! - [`welcome`]: a few steps shown at a first launch, on gpui-kit's Stepper and Carousel, with a list of the keys
 //!   worth knowing first as gpui-kit's Kbds, from the keymap. When to show it is the app's.
 
@@ -51,6 +54,7 @@ pub mod help;
 pub mod leader;
 pub mod overlay;
 pub mod palette;
+pub mod pan;
 pub mod quick_add;
 pub mod relative_time;
 pub mod repeat_prompt;
@@ -63,6 +67,7 @@ pub mod theme;
 pub mod toast;
 pub mod tour;
 pub mod welcome;
+pub mod zoom;
 
 pub use date_prompt::{DateEvent, DatePrompt};
 pub use filter_bar::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind, Op, Search};
