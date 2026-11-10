@@ -494,7 +494,7 @@ impl FilterBar {
                 .top_full()
                 .mt_1()
                 .left_0()
-                .w(rems(20.))
+                .w(rems(24.5))
                 .p_1()
                 .gap_px()
                 .rounded(theme.radius)

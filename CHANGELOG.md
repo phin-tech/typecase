@@ -25,8 +25,8 @@ breaking, for the apps to follow once.
 - The palette, help sheet, date and repeat prompts and quick add give focus back to what had it when the app drops
   them, unless the app has moved it since. Refocusing on `Dismissed`, `Run` and `Chosen` is no longer needed.
 - Sizes are in rems, so the palette, help sheet, date prompt, filter bar's suggestions, theme picker and Settings
-  sidebar grow with the app's text size. They're as they were at the kit's own size. `Overlay::top` takes any length:
-  give it rems, as `.top(rems(7.5))`.
+  sidebar grow with the app's text size. They're as they were at 13px, the text size the apps and Typecase's themes use.
+  `Overlay::top` takes any length: give it rems, as `.top(rems(9.))`.
 - The modal editor's Normal mode block is the theme's caret colour, with the character on it in the theme's
   background, unless the app gives its own: `set_cursor_colors(Some(CursorColors::new(block, character)))`.
   `CursorColors::default` is gone; `CursorColors::from_theme` gives the theme's.

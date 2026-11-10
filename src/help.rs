@@ -11,8 +11,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use typecase_leader::Binding;
 
-const WIDTH: Rems = rems(52.5);
-const KEY_WIDTH: Rems = rems(6.875);
+const WIDTH: Rems = rems(64.5);
+const KEY_WIDTH: Rems = rems(8.5);
 const COLUMNS: usize = 3;
 
 /// A key and what it does.
@@ -303,7 +303,7 @@ impl Render for KeyHelp {
             .child(
                 div()
                     .id("key-help-sections")
-                    .max_h(rems(35.))
+                    .max_h(rems(43.))
                     .overflow_y_scroll()
                     .p_5()
                     .flex()

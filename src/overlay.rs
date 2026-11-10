@@ -44,9 +44,9 @@ pub(crate) fn hold_focus<T: 'static>(
     })
 }
 
-/// How far down the window a part sits unless the app says otherwise, as a ⌘K card does: 80px at the kit's own size,
-/// further at a larger one.
-const TOP: Rems = rems(5.);
+/// How far down the window a part sits unless the app says otherwise, as a ⌘K card does: about 80px at the apps'
+/// 13px text, further at a larger one.
+const TOP: Rems = rems(6.);
 
 type Dismiss = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -75,7 +75,7 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    /// Sits `offset` from the top of the window, centred across it: `rems(5.)` unless this says otherwise. Give it in
+    /// Sits `offset` from the top of the window, centred across it: `rems(6.)` unless this says otherwise. Give it in
     /// rems, so it follows the app's text size.
     pub fn top(mut self, offset: impl Into<DefiniteLength>) -> Self {
         self.place = Place::Top(offset.into());

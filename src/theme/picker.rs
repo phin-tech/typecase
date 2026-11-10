@@ -177,7 +177,7 @@ impl RenderOnce for ThemeSwatch {
             .debug_selector(move || selector)
             .track_focus(&focus)
             .gap_1()
-            .w(rems(8.75))
+            .w(rems(10.75))
             .cursor_pointer()
             .on_click(move |_, _, cx| set_theme(mode, clicked.clone(), cx))
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
@@ -208,7 +208,7 @@ impl RenderOnce for ThemeSwatch {
                         v_flex()
                             .p_2()
                             .gap_2()
-                            .h(rems(4.5))
+                            .h(rems(5.5))
                             .justify_between()
                             .rounded(shown.radius_lg)
                             .bg(background)

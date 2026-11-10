@@ -261,7 +261,7 @@ use typecase::overlay;
 })
 ```
 
-`.top(rems(7.5))` moves it down, and `.center()` puts it in the middle of the window, as a dialog.
+`.top(rems(9.))` moves it down, and `.center()` puts it in the middle of the window, as a dialog.
 
 Tab and Shift-Tab stay in the card while it's open. Each card takes focus as it's made, and once the app drops it,
 focus goes back to what had it before, unless the app has put it somewhere else by then. An app that wants focus back

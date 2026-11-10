@@ -13,7 +13,7 @@ takes children, so wrap one that doesn't, such as a gpui-kit `Button`, in a `div
 use typecase::tour::TourTargetExt as _;
 
 div().child(Button::new("new").label("New")).tour_target("new")
-v_flex().w(rems(15.)).tour_target("sidebar") // a whole panel
+v_flex().w(rems(18.5)).tour_target("sidebar") // a whole panel
 row.when(selected, |row| row.tour_target("selected")) // whichever row is selected now
 ```
 

@@ -266,7 +266,7 @@ impl Render for SettingsFrame {
                 ))
                 .pages(pages)
                 .with_group_variant(GroupBoxVariant::Normal)
-                .sidebar_width(rems(12.5).to_pixels(window.rem_size()))
+                .sidebar_width(rems(15.5).to_pixels(window.rem_size()))
                 .default_selected_index(SelectIndex {
                     page_ix: self.shown,
                     group_ix: None,

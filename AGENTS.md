@@ -34,7 +34,8 @@ fields happen in constructors, event handlers and named methods.
 
 ### Sizes and colours
 
-- Sizes are in rems (`rems(35.)`, `p_2()`, `gap_3()`), so the app's text size scales the part. `px` is for hairlines
+- Sizes are in rems (`rems(43.)`, `p_2()`, `gap_3()`), so the app's text size scales the part. A rem is 13px in every
+  app and in Typecase's themes, not the kit's 16, so convert a size in points by dividing by 13. `px` is for hairlines
   (`h(px(1.))`), geometry measured from layout, and tests. An API that takes `Pixels` gets
   `rems(..).to_pixels(window.rem_size())`; an offset the app gives takes `impl Into<DefiniteLength>`.
 - Colours and radii come from `cx.theme()`. A part's default colours come from the theme too, and the app's own are an

@@ -14,7 +14,7 @@ use gpui_kit::*;
 use typecase_dates::{Moment, days_in_month, month_name, resolve_date};
 
 const WEEKDAYS: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-const CELL: Rems = rems(2.);
+const CELL: Rems = rems(2.5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateEvent {
@@ -127,7 +127,7 @@ impl DatePrompt {
             div()
                 .id(("day", cell as usize))
                 .w(CELL)
-                .h(rems(1.375))
+                .h(rems(1.7))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -180,7 +180,7 @@ impl Render for DatePrompt {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .w(rems(21.875))
+            .w(rems(27.))
             .flex()
             .flex_col()
             .bg(cx.theme().background)

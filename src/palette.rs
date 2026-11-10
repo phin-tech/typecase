@@ -26,7 +26,7 @@ use typecase_query::fuzzy_match;
 
 /// How many commands show at once unless the app says otherwise.
 const ROWS: usize = 14;
-const WIDTH: Rems = rems(35.);
+const WIDTH: Rems = rems(43.);
 const CONTEXT: &str = "CommandPalette";
 
 actions!(palette, [IntoNested, OutOfNested]);
