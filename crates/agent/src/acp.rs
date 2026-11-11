@@ -200,6 +200,9 @@ impl Acp {
             (Some("session/update"), None) if !self.replaying => {
                 let update = &line["params"]["update"];
                 match update["sessionUpdate"].as_str() {
+                    Some("available_commands_update") => {
+                        return vec![Heard::Commands(commands(&update["availableCommands"]))];
+                    }
                     Some("config_option_update") => {
                         self.settings = settings::from_config_options(&update["configOptions"]);
                         return vec![Heard::Settings(self.settings.clone())];
@@ -812,6 +815,27 @@ pub fn offered(
     asked
 }
 
+/// The commands an ACP agent says it takes, as its `availableCommands` list them. One with no name is left out.
+fn commands(available: &Value) -> Vec<crate::AgentCommand> {
+    available
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|command| {
+            let name = command["name"].as_str()?.trim_start_matches('/').trim();
+            if name.is_empty() {
+                return None;
+            }
+            let made =
+                crate::AgentCommand::new(name, command["description"].as_str().unwrap_or_default());
+            Some(match command["input"]["hint"].as_str() {
+                Some(hint) if !hint.is_empty() => made.hint(hint),
+                _ => made,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -1052,6 +1076,7 @@ for line in sys.stdin:
         assert_eq!(
             heard,
             [
+                Heard::Commands(vec![]),
                 Heard::Tool {
                     name: "Shouting requested word".into(),
                     input: r#"{"word":"hello"}"#.into()
@@ -1060,6 +1085,22 @@ for line in sys.stdin:
                 Heard::Text("LO!".into()),
                 Heard::Done,
             ]
+        );
+    }
+
+    #[test]
+    fn the_commands_an_agent_takes_are_heard_with_what_they_want() {
+        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, true, Chosen::default());
+        acp.open();
+        acp.hear(INITIALIZED);
+        acp.hear(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#);
+        let heard = acp.hear(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review","description":"Review the changes","input":{"hint":"what to look at"}},{"name":"/init","description":"Write AGENTS.md"},{"name":"","description":"Nameless"}]}}}"#);
+        assert_eq!(
+            heard,
+            [Heard::Commands(vec![
+                crate::AgentCommand::new("review", "Review the changes").hint("what to look at"),
+                crate::AgentCommand::new("init", "Write AGENTS.md"),
+            ])]
         );
     }
 

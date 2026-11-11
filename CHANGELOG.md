@@ -20,8 +20,15 @@ them from the tag of the same name, `v0.14.0`.
 - `typecase_agent::AcpChoice`, an ACP agent from the registry or by a command line, as both apps kept it, with
   `AcpChoice::command` reading the line and `own_command` writing it back.
 
+- The Agent panel's `/` menu: typing `/` at the start of a message offers the app's commands
+  (`AgentSetup::commands`, each a `SlashCommand`), the panel's own (`/new`, `/stop`, `/all`), and the commands an ACP
+  agent announces (`Heard::Commands`, each an `AgentCommand`). ↑ and ↓ move, Return or Tab choose, Escape closes it.
+  The app's say `AgentEvent::Slash(name)`; an agent's is written into the input for the rest of the message.
+
 ### Changed
 
+- **Breaking:** `AgentEvent` has `Slash`, and `typecase_agent::Heard` has `Commands`, so an app that matches either
+  whole adds a case.
 - `+ Filter` is a list that stays open while a kind's choices go on and off, so several are chosen at once, rather
   than a menu that closed at each one. It closes at a click outside it or Escape. Apps change nothing.
 

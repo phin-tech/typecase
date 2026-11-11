@@ -505,6 +505,35 @@ pub enum Heard {
     Session(String),
     /// What an ACP agent lets be chosen, as it says when its session begins and whenever it changes.
     Settings(Vec<Setting>),
+    /// The commands an ACP agent takes as `/name` at the start of a message, as it says when its session begins and
+    /// whenever they change: Codex's `/review`, OpenCode's `/init`.
+    Commands(Vec<AgentCommand>),
+}
+
+/// A command an ACP agent takes at the start of a message, as `/name` and then what it's given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AgentCommand {
+    /// `review`, without the slash.
+    pub name: String,
+    pub description: String,
+    /// What to write after it, if it takes anything: `the files to look at`.
+    pub hint: Option<String>,
+}
+
+impl AgentCommand {
+    pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            hint: None,
+        }
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
 }
 
 fn text(value: &Value) -> Option<&str> {

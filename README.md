@@ -493,6 +493,12 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   conversation it goes on with. The menus are `setting_picker::SettingPicker`s, searchable by name, value or
   provider, each choice with its provider beside it (`Choice::provider`); an app can show the same in its settings.
 
+- **A `/` menu** in the input: the app's commands, given by `AgentSetup::commands` as `SlashCommand`s, then the
+  panel's own (`/new` for a new conversation, `/stop`, `/all` for the general one and back), then what an ACP agent
+  announces it takes (Codex's, OpenCode's). ↑ and ↓ move, Return or Tab choose, Escape closes it until what's typed
+  changes. Choosing the app's says `AgentEvent::Slash(name)`, for the app to do; an agent's is written into the input,
+  `/review `, for the rest of the message. The menu's keys are bound over the input's while it's open.
+
 ```rust
 use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Place, Server, Side, Wording};
 
