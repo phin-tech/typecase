@@ -45,6 +45,7 @@
 //!   worth knowing first as gpui-kit's Kbds, from the keymap. When to show it is the app's.
 
 pub mod agent;
+pub mod agent_settings;
 pub mod date_prompt;
 #[cfg(feature = "driver")]
 pub mod driver;

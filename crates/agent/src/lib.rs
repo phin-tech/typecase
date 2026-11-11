@@ -20,7 +20,7 @@ pub mod registry;
 pub mod settings;
 pub mod transcript;
 
-pub use settings::{Choice, Chosen, Setting, SettingKind};
+pub use settings::{AcpChoice, Choice, Chosen, Setting, SettingKind};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

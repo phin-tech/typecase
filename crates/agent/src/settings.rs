@@ -390,3 +390,148 @@ mod tests {
         );
     }
 }
+
+/// The ACP agent an app runs when its agent is one: from the ACP registry, with its id there, or a command line of
+/// the person's own, with none. Either way, how to run it. Apps keep it in their settings as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AcpChoice {
+    /// As the registry has it: `codex-acp`, `opencode`. Empty for a command of the person's own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    pub agent: crate::AcpAgent,
+}
+
+impl AcpChoice {
+    /// One the registry offers, as [`crate::registry::prepare`] made it ready.
+    pub fn registered(id: impl Into<String>, agent: crate::AcpAgent) -> AcpChoice {
+        AcpChoice {
+            id: id.into(),
+            agent,
+        }
+    }
+
+    /// An ACP agent run by a command line of the person's own, such as `~/bin/agent --acp` or `gemini --acp`: a path
+    /// from `/` or `~`, or a name found on the agent's `PATH`, then its arguments. Quotes keep a part with spaces
+    /// whole.
+    pub fn command(line: &str, home: Option<&std::path::Path>) -> Result<AcpChoice, String> {
+        let mut words = split_words(line)?.into_iter();
+        let program = words.next().ok_or("No command was given.")?;
+        let program = match (program.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => std::path::PathBuf::from(&program),
+        };
+        if program.components().count() > 1 && !program.is_absolute() {
+            return Err("A path to an agent starts from / or ~.".to_string());
+        }
+        if program.is_absolute() && !program.is_file() {
+            return Err(format!("There's no file at {}.", program.display()));
+        }
+        let label = program
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let mut agent = crate::AcpAgent::new(label, program.to_string_lossy().into_owned());
+        agent.args = words.collect();
+        Ok(AcpChoice {
+            id: String::new(),
+            agent,
+        })
+    }
+
+    /// The command line it runs, as [`AcpChoice::command`] reads one, if it's the person's own.
+    pub fn own_command(&self) -> Option<String> {
+        if !self.id.is_empty() {
+            return None;
+        }
+        let quoted = |word: &String| {
+            if word.is_empty() || word.contains(char::is_whitespace) {
+                format!("\"{word}\"")
+            } else {
+                word.clone()
+            }
+        };
+        let words: Vec<String> = std::iter::once(&self.agent.command)
+            .chain(&self.agent.args)
+            .map(quoted)
+            .collect();
+        Some(words.join(" "))
+    }
+}
+
+/// A command line's words, split at spaces outside quotes.
+fn split_words(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut started = false;
+    let mut quote: Option<char> = None;
+    for c in line.chars() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (Some(_), c) => word.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                started = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            (None, c) => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return Err("A quote isn't closed.".to_string());
+    }
+    if started {
+        words.push(word);
+    }
+    Ok(words)
+}
+
+#[cfg(test)]
+mod acp_choice_tests {
+    use super::AcpChoice;
+
+    #[test]
+    fn a_command_line_of_your_own_is_read_and_written_back_the_same() {
+        let choice = AcpChoice::command("gemini --acp \"--name=two words\"", None).unwrap();
+        assert_eq!(choice.agent.command, "gemini");
+        assert_eq!(choice.agent.label, "gemini");
+        assert_eq!(choice.agent.args, ["--acp", "--name=two words"]);
+        assert_eq!(
+            choice.own_command().as_deref(),
+            Some("gemini --acp \"--name=two words\"")
+        );
+    }
+
+    #[test]
+    fn a_path_starts_from_the_root_or_home_and_names_a_file() {
+        assert_eq!(
+            AcpChoice::command("bin/agent", None).unwrap_err(),
+            "A path to an agent starts from / or ~."
+        );
+        assert!(
+            AcpChoice::command("/no/such/agent", None)
+                .unwrap_err()
+                .starts_with("There's no file at")
+        );
+        assert_eq!(
+            AcpChoice::command("  ", None).unwrap_err(),
+            "No command was given."
+        );
+        assert_eq!(
+            AcpChoice::command("\"gemini", None).unwrap_err(),
+            "A quote isn't closed."
+        );
+    }
+
+    #[test]
+    fn one_from_the_registry_has_no_command_line_of_your_own() {
+        let choice = AcpChoice::registered("codex-acp", crate::AcpAgent::new("Codex", "codex-acp"));
+        assert_eq!(choice.own_command(), None);
+    }
+}

@@ -13,6 +13,12 @@ them from the tag of the same name, `v0.14.0`.
 - `typecase::pan::Pan` moves around a scrolling part held and dragged, within its edges. From Corkboard's board.
 - `Filters::only`, `also` and `hide`, for a menu on a value shown elsewhere, as a board's column, and `Filters::keeps`,
   whether the filters let a value through. From Corkboard's column filters.
+- `typecase::agent_settings::AgentSettings`, the Agent part of an app's Settings that Microfiche and Red Pen each had
+  their own of: the agent, an ACP agent from the ACP registry (installed into the app's caches as it's chosen) or by
+  a command line of the person's own, and the agent's model and effort as it offers them. It gives the app
+  `SettingItem`s and says what was chosen as `AgentSettingsEvent`s, for the app to keep. An app can drop its own.
+- `typecase_agent::AcpChoice`, an ACP agent from the registry or by a command line, as both apps kept it, with
+  `AcpChoice::command` reading the line and `own_command` writing it back.
 
 ### Changed
 

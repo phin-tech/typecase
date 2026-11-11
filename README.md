@@ -522,6 +522,44 @@ panel.update(cx, |panel, cx| panel.agent_changed(cx));
 no UI is `typecase-agent`: `AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp`
 is the ACP client on its own), and `transcript` for the files.
 
+### Agent settings
+
+`typecase::agent_settings::AgentSettings` is the Agent part of the app's Settings, for the same agents: which one the
+panel talks to, an ACP agent from the registry or by a command line of the person's own, and its model and effort.
+
+- **Items, not a page.** `AgentSettings::items(&entity, cx)` gives four `SettingItem`s, Agent, ACP agent, ACP
+  command and Model and effort, to put in a `SettingGroup` of the app's, with anything of its own beside them.
+- **What's kept is the app's.** It reads the agent, the `AcpChoice` and each agent's `Chosen` through closures, and
+  says `AgentSettingsEvent::ChoseAgent`, `ChoseAcp` and `Chose` for the app to keep, as the panel's events do. After
+  each, it asks the agent what it offers again. `agent_changed` does the same when the app's settings change the
+  agent elsewhere, as from the panel's header.
+- **Off the main thread.** The registry is read as it's made, kept an hour in `caches`, and an agent chosen from it
+  is made ready there; the agent is asked what it offers as it's made and when it changes. None of it waits on a
+  draw.
+- **A command of your own** is read by `AcpChoice::command` (a path from `/` or `~`, or a name on the `PATH`, and
+  quotes for a part with spaces) and kept with Return or as the box loses focus; one that can't run says why under
+  the box.
+
+```rust
+use typecase::agent_settings::{AgentSettings, AgentSettingsEvent, AgentSettingsSetup};
+
+let setup = AgentSettingsSetup::new(
+    caches.join("agent"), // the panel's folder, whose `bin` leads the PATH
+    caches.join("acp"),   // the registry, and the agents it installs
+    |cx| settings(cx).agent,
+    |cx| settings(cx).acp.clone(),
+    |cx, agent| settings(cx).chosen(agent),
+)
+.translated(|english| t!(english).into_owned());
+let agent = cx.new(|cx| AgentSettings::new(setup, window, cx));
+cx.subscribe(&agent, |_, _, event: &AgentSettingsEvent, cx| match event {
+    AgentSettingsEvent::ChoseAgent(kind) => keep(|settings| settings.agent = *kind, cx),
+    AgentSettingsEvent::ChoseAcp(choice) => keep(|settings| settings.acp = Some(choice.clone()), cx),
+    AgentSettingsEvent::Chose { agent, chosen } => keep(|settings| settings.set_chosen(*agent, chosen.clone()), cx),
+});
+let group = SettingGroup::new().items(AgentSettings::items(&agent, cx));
+```
+
 ## Tour
 
 `typecase::tour` walks someone through the window a step at a time, as driver.js and React Joyride do on the web:
