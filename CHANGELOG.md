@@ -3,6 +3,25 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.23.1 — unreleased
+
+### Added
+
+- The Agent panel queues what's sent while its agent answers: Return no longer waits for the answer to end. Each
+  queued message shows under the conversation, marked Waiting to send, with a button to take it back, and is said in
+  turn once the agent is done. Stop, or the agent ending, puts what was still waiting in the conversation, unanswered.
+- While the agent answers, a line at the foot of the conversation says what it's doing (Thinking…, Using a tool…,
+  Writing…) beside a spinner, where the answer comes in, as well as in the header.
+- Two or more tool calls in a row are one line, `4 tool calls · the last`, that a click opens to show each and
+  closes again.
+
+### Changed
+
+- Everything in the conversation can be selected: what you said, the tool calls and the agent's failures, as its
+  answers could be. What you said is shown as written, not read as Markdown.
+- New words for apps that translate the panel: Waiting to send, Don't send it, Thinking…, Using %{tool}…, Writing…,
+  ⌘. stops, %{count} tool calls.
+
 ## 0.23.0 — 2026-11-11
 
 ### Added

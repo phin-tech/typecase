@@ -35,6 +35,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
@@ -359,6 +360,23 @@ impl Wording {
     }
 }
 
+/// `text` as Markdown that shows it as it was written, for what's drawn with the kit's text view only so it can be
+/// selected: every punctuation mark escaped, and each line break kept.
+fn literally(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            line.chars().fold(String::new(), |mut out, c| {
+                if c.is_ascii_punctuation() {
+                    out.push('\\');
+                }
+                out.push(c);
+                out
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("  \n")
+}
+
 fn fill(text: &str, values: &[(&str, &str)]) -> String {
     values.iter().fold(text.to_string(), |text, (name, value)| {
         text.replace(&format!("%{{{name}}}"), value)
@@ -413,6 +431,18 @@ impl Drop for Running {
     }
 }
 
+impl Thread {
+    /// Puts what was queued in the conversation, unanswered, so it can be said again: as after Stop, or the agent
+    /// ending.
+    fn unqueue_all(&mut self) {
+        self.said.extend(
+            self.waiting
+                .drain(..)
+                .map(|(_, message)| Said::You(message)),
+        );
+    }
+}
+
 /// A conversation, with an agent of its own.
 #[derive(Default)]
 struct Thread {
@@ -420,8 +450,10 @@ struct Thread {
     running: Option<Running>,
     /// Waiting for the agent to finish answering.
     busy: bool,
-    /// Messages sent while it was answering, said in turn once it's done.
-    waiting: VecDeque<String>,
+    /// Messages sent while it was answering, each said in turn once it's done, and shown apart until then, so an
+    /// answer coming in isn't split by them. Each is numbered by `queued`, which keys its element and takes it back.
+    waiting: VecDeque<(u64, String)>,
+    queued: u64,
     /// The agent's session for this conversation, and which agent it's with.
     session: Option<(AgentKind, Session)>,
     /// Lines the agent wrote on stderr lately, to say why it stopped if it does.
@@ -485,6 +517,9 @@ pub struct AgentPanel {
     pickers: HashMap<String, (Entity<SettingPicker>, Subscription)>,
     place: Place,
     general_switch: GeneralSwitch,
+    /// Runs of tool calls opened to show each, by their conversation and the index of the first in it, which stays
+    /// the same as the run grows.
+    tools_open: HashSet<(Topic, usize)>,
     /// The agent's name in the header is a menu of the agents to choose from.
     offer_agents: bool,
     /// Which way it last slid, and how many slides there have been, so each plays once.
@@ -529,7 +564,8 @@ impl AgentPanel {
             }
             if let InputEvent::PressEnter { shift: false, .. } = event {
                 let text = input.read(cx).value().trim().to_string();
-                if text.is_empty() || this.busy() {
+                // While the agent answers, it's queued, and said when the agent is done.
+                if text.is_empty() {
                     return;
                 }
                 input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -560,6 +596,7 @@ impl AgentPanel {
             pickers: HashMap::new(),
             place,
             general_switch: GeneralSwitch::default(),
+            tools_open: HashSet::new(),
             offer_agents: false,
             slide: None,
             _slid: None,
@@ -930,12 +967,14 @@ impl AgentPanel {
         }
         cx.notify();
         let thread = self.thread(&topic);
-        thread.said.push(Said::You(message.clone()));
         if thread.busy {
-            thread.waiting.push_back(message);
-        } else {
-            self.deliver(topic.clone(), message, cx);
+            thread.queued += 1;
+            let number = thread.queued;
+            thread.waiting.push_back((number, message));
+            return;
         }
+        thread.said.push(Said::You(message.clone()));
+        self.deliver(topic.clone(), message, cx);
         self.save(&topic);
     }
 
@@ -1220,8 +1259,16 @@ impl AgentPanel {
             }
         }
         thread.busy = false;
-        thread.waiting.clear();
+        thread.unqueue_all();
         self.save(&topic);
+        cx.notify();
+    }
+
+    /// Takes back the message queued as `number` in the conversation showing, before it's said.
+    pub fn unqueue(&mut self, number: u64, cx: &mut Context<Self>) {
+        let topic = self.looking_at.clone();
+        let thread = self.thread(&topic);
+        thread.waiting.retain(|(queued, _)| *queued != number);
         cx.notify();
     }
 
@@ -1481,7 +1528,8 @@ impl AgentPanel {
             }
         }
         let next = (!thread.busy).then(|| thread.waiting.pop_front()).flatten();
-        if let Some(message) = next {
+        if let Some((_, message)) = next {
+            thread.said.push(Said::You(message.clone()));
             self.deliver(topic.clone(), message, cx);
         }
         self.save(topic);
@@ -1518,8 +1566,7 @@ impl AgentPanel {
         }
         thread.said.push(Said::Failed(why));
         thread.busy = false;
-        // What was waiting is still shown, and can be said again.
-        thread.waiting.clear();
+        thread.unqueue_all();
         self.save(topic);
         cx.notify();
     }
@@ -1689,13 +1736,101 @@ impl Render for AgentPanel {
             .iter()
             .filter(|(other, thread)| **other != topic && thread.busy)
             .count();
-        let said: Vec<AnyElement> = thread
+        let said_list: &[Said] = thread
             .map(|thread| thread.said.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
+            .unwrap_or_default();
+        // Selectable, as everything in the conversation is, so a tool's input can be copied.
+        let tool_line = |index: usize, name: &str, input: &str| {
+            let line = if input.is_empty() {
+                format!("› {name}")
+            } else {
+                format!("› {name} {input}")
+            };
+            div()
+                .text_sm()
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.muted_foreground)
+                .child(
+                    TextView::markdown(
+                        SharedString::from(format!("tool {topic:?} {index}")),
+                        literally(&line),
+                    )
+                    .selectable(true),
+                )
+        };
+        let mut said: Vec<AnyElement> = Vec::new();
+        let mut index = 0;
+        while index < said_list.len() {
+            // A run of tool calls is one line, opened with a click to show each.
+            let run = said_list[index..]
+                .iter()
+                .take_while(|said| matches!(said, Said::Tool { .. }))
+                .count();
+            if run > 1 {
+                let first = index;
+                let tools = &said_list[first..first + run];
+                let open = self.tools_open.contains(&(topic.clone(), first));
+                let last_name = match &tools[run - 1] {
+                    Said::Tool { name, .. } => name.as_str(),
+                    _ => "",
+                };
+                let summary = wording.say("%{count} tool calls", &[("count", &run.to_string())]);
+                let key = (topic.clone(), first);
+                let header = h_flex()
+                    .id(SharedString::from(format!("agent-tools {topic:?} {first}")))
+                    .debug_selector(move || format!("agent-tools-{first}"))
+                    .gap_1()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(theme.foreground))
+                    .child(
+                        Icon::new(if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .xsmall(),
+                    )
+                    .child(summary)
+                    .when(!open, |header| {
+                        header.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(theme.mono_font_family.clone())
+                                .child(format!("· {last_name}")),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.tools_open.remove(&key) {
+                            this.tools_open.insert(key.clone());
+                        }
+                        cx.notify();
+                    }));
+                said.push(
+                    v_flex()
+                        .gap_1()
+                        .child(header)
+                        .when(open, |run| {
+                            run.children(tools.iter().enumerate().filter_map(
+                                |(at, said)| match said {
+                                    Said::Tool { name, input } => {
+                                        Some(tool_line(first + at, name, input).pl_4())
+                                    }
+                                    _ => None,
+                                },
+                            ))
+                        })
+                        .into_any_element(),
+                );
+                index += run;
+                continue;
+            }
+            let item = &said_list[index];
             // A conversation is only ever added to, so a message's index is its number in it, and keys its element.
-            .map(|(index, said)| match said {
+            said.push(match item {
+                Said::Tool { name, input } => tool_line(index, name, input).into_any_element(),
                 Said::You(text) => h_flex()
                     .justify_end()
                     .child(
@@ -1706,7 +1841,14 @@ impl Render for AgentPanel {
                             .rounded_lg()
                             .bg(theme.secondary)
                             .line_height(reading)
-                            .child(text.clone()),
+                            .child(
+                                TextView::markdown(
+                                    SharedString::from(format!("you {topic:?} {index}")),
+                                    literally(text),
+                                )
+                                .line_height(reading)
+                                .selectable(true),
+                            ),
                     )
                     .into_any_element(),
                 Said::Agent(text) => TextView::markdown(
@@ -1727,23 +1869,83 @@ impl Render for AgentPanel {
                     }
                 })
                 .into_any_element(),
-                Said::Tool { name, input } => div()
-                    .text_sm()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_color(theme.muted_foreground)
-                    .child(if input.is_empty() {
-                        format!("› {name}")
-                    } else {
-                        format!("› {name} {input}")
-                    })
-                    .into_any_element(),
                 Said::Failed(why) => div()
                     .text_color(theme.danger)
-                    .child(TextView::markdown(
-                        SharedString::from(format!("failed {topic:?} {index}")),
-                        why.clone(),
-                    ))
+                    .child(
+                        TextView::markdown(
+                            SharedString::from(format!("failed {topic:?} {index}")),
+                            why.clone(),
+                        )
+                        .selectable(true),
+                    )
                     .into_any_element(),
+            });
+            index += 1;
+        }
+        // While it answers, a line at the foot of the conversation, where the answer comes in, says what it's doing.
+        let working = busy.then(|| {
+            let doing = match said_list.last() {
+                Some(Said::Tool { name, .. }) => wording.say("Using %{tool}…", &[("tool", name)]),
+                Some(Said::Agent(_)) => wording.say("Writing…", &[]),
+                _ => wording.say("Thinking…", &[]),
+            };
+            h_flex()
+                .gap_2()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(Spinner::new().xsmall().color(theme.muted_foreground))
+                .child(div().min_w_0().truncate().child(doing))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .child(wording.say("⌘. stops", &[])),
+                )
+        });
+        // Queued while the agent answers, after the conversation and apart from it, until each is said.
+        let waiting_label = wording.say("Waiting to send", &[]);
+        let take_back = wording.say("Don't send it", &[]);
+        let waiting: Vec<AnyElement> = thread
+            .map(|thread| thread.waiting.iter().cloned().collect::<Vec<_>>())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(number, text)| {
+                let panel = panel.clone();
+                v_flex()
+                    .items_end()
+                    .gap_1()
+                    .child(
+                        div()
+                            .max_w(relative(0.85))
+                            .px_3()
+                            .py_2()
+                            .rounded_lg()
+                            .border_1()
+                            .border_dashed()
+                            .border_color(theme.border)
+                            .text_color(theme.muted_foreground)
+                            .line_height(reading)
+                            .child(text),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(waiting_label.clone())
+                            .child(
+                                Button::new(SharedString::from(format!("agent-unqueue-{number}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .tooltip(take_back.clone())
+                                    .on_click(move |_, _, cx| {
+                                        let _ =
+                                            panel.update(cx, |panel, cx| panel.unqueue(number, cx));
+                                    }),
+                            ),
+                    )
+                    .into_any_element()
             })
             .collect();
         let empty = said.is_empty().then(|| {
@@ -1899,7 +2101,9 @@ impl Render for AgentPanel {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .children(empty)
-                    .children(said),
+                    .children(said)
+                    .children(working)
+                    .children(waiting),
             )
             .child(
                 div()
@@ -2207,6 +2411,113 @@ mod tests {
         );
         cx.simulate_input("e");
         assert_eq!(slash_names(&panel, cx), ["new"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_message_sent_while_the_agent_answers_waits_apart_and_can_be_taken_back(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::Said;
+        let (panel, _, cx) = claude_panel(cx);
+        panel.update(cx, |panel, _| {
+            let topic = panel.looking_at.clone();
+            let thread = panel.thread(&topic);
+            thread.said = vec![
+                Said::You("First".into()),
+                Said::Agent("Half an answ".into()),
+            ];
+            thread.busy = true;
+        });
+        cx.update(|window, cx| {
+            let input = panel.read(cx).input.clone();
+            gpui_kit::Focusable::focus_handle(input.read(cx), cx).focus(window, cx);
+        });
+        for message in ["Second", "Third"] {
+            cx.simulate_input(message);
+            cx.simulate_keystrokes("enter");
+        }
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(
+                panel.input.read(cx).value().as_ref(),
+                "",
+                "taken from the box"
+            );
+            let thread = &panel.threads[&panel.looking_at];
+            assert_eq!(thread.said.len(), 2, "the answer isn't split");
+            let waiting: Vec<&str> = thread
+                .waiting
+                .iter()
+                .map(|(_, text)| text.as_str())
+                .collect();
+            assert_eq!(waiting, ["Second", "Third"]);
+        });
+
+        let second = panel.read_with(cx, |panel, _| panel.threads[&panel.looking_at].waiting[0].0);
+        panel.update(cx, |panel, cx| panel.unqueue(second, cx));
+        panel.update(cx, |panel, cx| panel.stop(cx));
+        panel.read_with(cx, |panel, _| {
+            let thread = &panel.threads[&panel.looking_at];
+            assert!(thread.waiting.is_empty());
+            assert!(
+                matches!(thread.said.last(), Some(Said::You(text)) if text == "Third"),
+                "what was still waiting is shown, to say again"
+            );
+            assert!(
+                !thread
+                    .said
+                    .iter()
+                    .any(|said| matches!(said, Said::You(text) if text == "Second")),
+                "taken back"
+            );
+        });
+    }
+
+    #[test]
+    fn what_you_said_is_shown_as_written_not_as_markdown() {
+        assert_eq!(super::literally("*not* bold"), "\\*not\\* bold");
+        assert_eq!(super::literally("one\ntwo"), "one  \ntwo");
+        assert_eq!(super::literally("a_b `c`"), "a\\_b \\`c\\`");
+    }
+
+    #[gpui_kit::test]
+    fn a_run_of_tool_calls_is_one_line_that_a_click_opens_and_closes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::Said;
+        let (panel, _, cx) = claude_panel(cx);
+        let tool = |name: &str| Said::Tool {
+            name: name.into(),
+            input: String::new(),
+        };
+        panel.update(cx, |panel, cx| {
+            let topic = panel.looking_at.clone();
+            panel.thread(&topic).said = vec![
+                Said::You("Look".into()),
+                tool("Read"),
+                Said::Agent("Then".into()),
+                tool("Read"),
+                tool("Grep"),
+                tool("Read"),
+            ];
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("agent-tools-1").is_none(),
+            "one call is shown as it is"
+        );
+        let header = cx.debug_bounds("agent-tools-3").expect("the run of three");
+        let open = |panel: &gpui_kit::Entity<super::AgentPanel>,
+                    cx: &mut gpui_kit::VisualTestContext| {
+            panel.read_with(cx, |panel, _| {
+                panel.tools_open.contains(&(panel.looking_at.clone(), 3))
+            })
+        };
+        assert!(!open(&panel, cx));
+        cx.simulate_click(header.center(), gpui_kit::Modifiers::default());
+        assert!(open(&panel, cx));
+        cx.simulate_click(header.center(), gpui_kit::Modifiers::default());
+        assert!(!open(&panel, cx));
     }
 
     #[gpui_kit::test]
