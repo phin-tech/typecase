@@ -172,7 +172,13 @@ const SLASH_LINES: usize = 8;
 /// The key context around the input while the `/` menu is open, whose bindings win over the input's own.
 const SLASH: &str = "AgentSlash";
 
-actions!(agent_panel, [SlashUp, SlashDown, SlashChoose, SlashClose]);
+actions!(
+    agent_panel,
+    [SlashUp, SlashDown, SlashChoose, SlashClose, Recall]
+);
+
+/// The key context around the input while it's empty, where ↑ brings back what you last said.
+const RECALL: &str = "AgentRecall";
 
 /// Whether the `/` menu's bindings are in, since they're bound once for the app.
 struct SlashBound;
@@ -191,6 +197,7 @@ fn bind_slash(cx: &mut App) {
             KeyBinding::new("enter", SlashChoose, Some(&within)),
             KeyBinding::new("tab", SlashChoose, Some(&within)),
             KeyBinding::new("escape", SlashClose, Some(&within)),
+            KeyBinding::new("up", Recall, Some(&format!("{RECALL} > Input"))),
         ]);
     }
 }
@@ -1293,6 +1300,43 @@ impl AgentPanel {
         cx.notify();
     }
 
+    /// Takes the message queued as `number` back into the box to change, before what's there already.
+    fn edit_queued(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let topic = self.looking_at.clone();
+        let thread = self.thread(&topic);
+        let Some(at) = thread
+            .waiting
+            .iter()
+            .position(|(queued, _)| *queued == number)
+        else {
+            return;
+        };
+        let (_, text) = thread.waiting.remove(at).expect("just found");
+        let typed = self.input.read(cx).value().trim().to_string();
+        let text = if typed.is_empty() {
+            text
+        } else {
+            format!("{text}\n\n{typed}")
+        };
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    /// Puts what you last said in the conversation showing back in the box, as ↑ does in an empty one.
+    fn recall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.threads.get(&self.looking_at).and_then(|thread| {
+            thread.said.iter().rev().find_map(|said| match said {
+                Said::You(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        if let Some(text) = last {
+            self.input
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+    }
+
     /// Forgets the conversation showing, and ends its agent, so the next message starts a new one. Its file is put
     /// aside, not deleted, so it can still be read.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -1729,6 +1773,7 @@ impl Render for AgentPanel {
         let label = self.label(kind, cx);
         let agent_name = self.agent_name(kind, label.clone(), cx);
         let slash = self.slash_lines(cx);
+        let input_empty = self.input.read(cx).value().is_empty();
         let slash_open = !slash.is_empty();
         let slash_at = self.slash_at.min(slash.len().saturating_sub(1));
         let slash_menu = (!slash.is_empty()).then(|| {
@@ -1825,6 +1870,52 @@ impl Render for AgentPanel {
                     )
                     .selectable(true),
                 )
+        };
+        // Buttons that show over a message while the pointer's on it: copy it, and for yours, send it again.
+        let copy_label = wording.say("Copy", &[]);
+        let again_label = wording.say("Send again", &[]);
+        let on_hover = |index: usize, text: &str, again: bool, message: AnyElement| {
+            let group = SharedString::from(format!("said-{index}"));
+            let copied = text.to_string();
+            let copy = Button::new(SharedString::from(format!("agent-copy-{index}")))
+                .ghost()
+                .xsmall()
+                .icon(IconName::Copy)
+                .tooltip(copy_label.clone())
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                });
+            let resend = again.then(|| {
+                let (panel, text) = (panel.clone(), text.to_string());
+                Button::new(SharedString::from(format!("agent-again-{index}")))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::RotateCcw)
+                    .tooltip(again_label.clone())
+                    .on_click(move |_, _, cx| {
+                        let text = text.clone();
+                        let _ = panel.update(cx, |panel, cx| panel.send(text, cx));
+                    })
+            });
+            div()
+                .group(group.clone())
+                .relative()
+                .child(message)
+                .child(
+                    h_flex()
+                        .absolute()
+                        .top(rems(-0.8))
+                        .right_0()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.background)
+                        .invisible()
+                        .group_hover(group, |style| style.visible())
+                        .children(resend)
+                        .child(copy),
+                )
+                .into_any_element()
         };
         let mut said: Vec<AnyElement> = Vec::new();
         let mut index = 0;
@@ -1978,44 +2069,54 @@ impl Render for AgentPanel {
                         })
                         .into_any_element()
                 }
-                Said::You(text) => h_flex()
-                    .justify_end()
-                    .child(
-                        div()
-                            .max_w(relative(0.85))
-                            .px_3()
-                            .py_2()
-                            .rounded_lg()
-                            .bg(theme.secondary)
-                            .line_height(reading)
-                            .child(
-                                TextView::markdown(
-                                    SharedString::from(format!("you {topic:?} {index}")),
-                                    literally(text),
-                                )
+                Said::You(text) => on_hover(
+                    index,
+                    text,
+                    true,
+                    h_flex()
+                        .justify_end()
+                        .child(
+                            div()
+                                .max_w(relative(0.85))
+                                .px_3()
+                                .py_2()
+                                .rounded_lg()
+                                .bg(theme.secondary)
                                 .line_height(reading)
-                                .selectable(true),
-                            ),
+                                .child(
+                                    TextView::markdown(
+                                        SharedString::from(format!("you {topic:?} {index}")),
+                                        literally(text),
+                                    )
+                                    .line_height(reading)
+                                    .selectable(true),
+                                ),
+                        )
+                        .into_any_element(),
+                ),
+                Said::Agent(text) => on_hover(
+                    index,
+                    text,
+                    false,
+                    TextView::markdown(
+                        SharedString::from(format!("agent {topic:?} {index}")),
+                        text.clone(),
                     )
-                    .into_any_element(),
-                Said::Agent(text) => TextView::markdown(
-                    SharedString::from(format!("agent {topic:?} {index}")),
-                    text.clone(),
-                )
-                .line_height(reading)
-                .selectable(true)
-                .on_link_click({
-                    let panel = panel.clone();
-                    move |url, _, _, cx| {
-                        if for_the_web(url) {
-                            cx.open_url(url);
-                        } else {
-                            let url = url.clone();
-                            let _ = panel.update(cx, |_, cx| cx.emit(AgentEvent::Link(url)));
+                    .line_height(reading)
+                    .selectable(true)
+                    .on_link_click({
+                        let panel = panel.clone();
+                        move |url, _, _, cx| {
+                            if for_the_web(url) {
+                                cx.open_url(url);
+                            } else {
+                                let url = url.clone();
+                                let _ = panel.update(cx, |_, cx| cx.emit(AgentEvent::Link(url)));
+                            }
                         }
-                    }
-                })
-                .into_any_element(),
+                    })
+                    .into_any_element(),
+                ),
                 Said::Failed(why) => div()
                     .text_color(theme.danger)
                     .child(
@@ -2029,6 +2130,25 @@ impl Render for AgentPanel {
             });
             index += 1;
         }
+        // Scrolled up from the end, a button goes back down to it, and follows the answer again.
+        let latest = (!self.at_bottom()).then(|| {
+            div()
+                .absolute()
+                .bottom_2()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(
+                    Button::new("agent-latest")
+                        .small()
+                        .icon(IconName::ArrowDown)
+                        .label(wording.say("Latest", &[]))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.scroll.scroll_to_bottom();
+                            cx.notify();
+                        })),
+                )
+        });
         // How full the agent's context is: a share and a bar where it says how much it holds, or the tokens alone.
         let context = thread.and_then(|thread| {
             let used = thread.context?;
@@ -2104,6 +2224,7 @@ impl Render for AgentPanel {
         // Queued while the agent answers, after the conversation and apart from it, until each is said.
         let waiting_label = wording.say("Waiting to send", &[]);
         let take_back = wording.say("Don't send it", &[]);
+        let change_it = wording.say("Change it", &[]);
         let waiting: Vec<AnyElement> = thread
             .map(|thread| thread.waiting.iter().cloned().collect::<Vec<_>>())
             .unwrap_or_default()
@@ -2132,6 +2253,23 @@ impl Render for AgentPanel {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(waiting_label.clone())
+                            .child({
+                                let panel = panel.clone();
+                                Button::new(SharedString::from(format!(
+                                    "agent-edit-queued-{number}"
+                                )))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Pencil)
+                                .tooltip(change_it.clone())
+                                .on_click(
+                                    move |_, window, cx| {
+                                        let _ = panel.update(cx, |panel, cx| {
+                                            panel.edit_queued(number, window, cx)
+                                        });
+                                    },
+                                )
+                            })
                             .child(
                                 Button::new(SharedString::from(format!("agent-unqueue-{number}")))
                                     .ghost()
@@ -2206,6 +2344,7 @@ impl Render for AgentPanel {
                     this.slash_key("escape", window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &Recall, window, cx| this.recall(window, cx)))
             .relative()
             .h_full()
             .map(|panel| match self.width {
@@ -2291,19 +2430,30 @@ impl Render for AgentPanel {
                 panel.child(h_flex().px_2().pb_1().gap_1().children(menus))
             })
             .child(
-                v_flex()
-                    .id("agent-said")
+                div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .px_4()
-                    .pb_3()
-                    .gap_4()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(empty)
-                    .children(said)
-                    .children(working)
-                    .children(waiting),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        v_flex()
+                            .id("agent-said")
+                            .flex_1()
+                            .min_h_0()
+                            .px_4()
+                            .pb_3()
+                            .gap_4()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            // Drawn again as it's scrolled, so the button back to the end comes and goes.
+                            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                            .children(empty)
+                            .children(said)
+                            .children(working)
+                            .children(waiting),
+                    )
+                    .children(latest),
             )
             .child(
                 div()
@@ -2311,6 +2461,9 @@ impl Render for AgentPanel {
                     .border_t_1()
                     .border_color(theme.border)
                     .when(slash_open, |input| input.key_context(SLASH))
+                    .when(!slash_open && input_empty, |input| {
+                        input.key_context(RECALL)
+                    })
                     .children(slash_menu)
                     .child(Textarea::new(&self.input)),
             );
@@ -2708,6 +2861,42 @@ mod tests {
         assert!(panel.read_with(cx, |panel, _| {
             panel.tools_open.contains(&(panel.looking_at.clone(), 1))
         }));
+    }
+
+    #[gpui_kit::test]
+    fn up_in_an_empty_box_brings_back_what_you_last_said_and_a_queued_message_can_be_changed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (panel, _, cx) = claude_panel(cx);
+        panel.update(cx, |panel, _| {
+            let topic = panel.looking_at.clone();
+            let thread = panel.thread(&topic);
+            thread.said = vec![
+                Said::You("First".into()),
+                Said::Agent("One".into()),
+                Said::You("Second".into()),
+                Said::Agent("Two".into()),
+            ];
+            thread.busy = true;
+        });
+        cx.update(|window, cx| {
+            let input = panel.read(cx).input.clone();
+            gpui_kit::Focusable::focus_handle(input.read(cx), cx).focus(window, cx);
+        });
+        cx.simulate_keystrokes("up");
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.input.read(cx).value().as_ref(), "Second");
+        });
+
+        cx.simulate_keystrokes("enter");
+        let queued = panel.read_with(cx, |panel, _| panel.threads[&panel.looking_at].waiting[0].0);
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| panel.edit_queued(queued, window, cx));
+        });
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.input.read(cx).value().as_ref(), "Second");
+            assert!(panel.threads[&panel.looking_at].waiting.is_empty());
+        });
     }
 
     #[gpui_kit::test]
