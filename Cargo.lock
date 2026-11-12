@@ -7796,7 +7796,7 @@ dependencies = [
 
 [[package]]
 name = "typecase"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "ab_glyph",
  "futures",
@@ -7815,7 +7815,7 @@ dependencies = [
 
 [[package]]
 name = "typecase-agent"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "agent-client-protocol-schema",
  "serde",
@@ -7824,33 +7824,33 @@ dependencies = [
 
 [[package]]
 name = "typecase-dates"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "typecase-drive"
-version = "0.23.0"
+version = "0.24.0"
 
 [[package]]
 name = "typecase-keychain"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "security-framework",
 ]
 
 [[package]]
 name = "typecase-leader"
-version = "0.23.0"
+version = "0.24.0"
 
 [[package]]
 name = "typecase-list"
-version = "0.23.0"
+version = "0.24.0"
 
 [[package]]
 name = "typecase-modal-editor"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "gpui-kit",
  "typecase-vim",
@@ -7858,14 +7858,14 @@ dependencies = [
 
 [[package]]
 name = "typecase-query"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "typecase-dates",
 ]
 
 [[package]]
 name = "typecase-vim"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "ropey 1.6.1",
  "typecase-leader",

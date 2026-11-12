@@ -828,17 +828,17 @@ typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" }
 # With the terminal, which needs Zig 0.17 to build: features = ["terminal"]; with the driver: features = ["driver"]
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" } # headless
-typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" } # headless
-typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" } # headless
-typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" } # macOS
-typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" } # headless
-typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" }
-typecase-drive = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.23.0" } # headless
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" } # headless
+typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" } # headless
+typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" } # macOS
+typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" } # headless
+typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" }
+typecase-drive = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.24.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

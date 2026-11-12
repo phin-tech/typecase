@@ -11,4 +11,4 @@ workspace = true
 
 [dependencies]
 ropey = "1.6"
-typecase-leader = { path = "../leader", version = "0.23.0" }
+typecase-leader = { path = "../leader", version = "0.24.0" }
