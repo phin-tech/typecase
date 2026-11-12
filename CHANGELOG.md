@@ -30,6 +30,11 @@ them from the tag of the same name, `v0.14.0`.
 
 - **Breaking:** `Heard::Tool` has the call's `id`, and `Heard` has `Thought`, `ToolEnded` and `Usage`; `AgentEvent` has
   `Answered`. An app that matches either whole adds the cases.
+- A selection shows plainly in every theme. gpui-kit draws one at 30% opacity at most, so each theme's
+  `selection.background` is now the colour that shows about twice as light as the background at that, in a dark
+  theme, where they showed at 1.2 to 1.3 and could hardly be seen. Nightbrew Cove's is `#A0C4FF`.
+- The docked Agent panel has a background of its own and keeps to its bounds, as the floating one did, so in a
+  narrow window the app's view running on under it no longer shows through.
 - Everything in the conversation can be selected: what you said, the tool calls and the agent's failures, as its
   answers could be. What you said is shown as written, not read as Markdown.
 - New words for apps that translate the panel: Waiting to send, Change it, Don't send it, Send it now, Thinking…,
