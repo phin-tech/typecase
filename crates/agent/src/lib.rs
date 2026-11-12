@@ -11,6 +11,10 @@
 //! its shell, is told to run only the app's command, and works in an empty folder, which steers it but doesn't confine
 //! it.
 //!
+//! A briefing can also give the agent a folder to read with its own tools ([`Briefing::reads`]), such as the checkout
+//! of the pull request being reviewed: Claude Code and the Pi family get their tools that read, and nothing that
+//! writes or runs a command, and an ACP agent works in the folder and is allowed what it asks to read or search in it.
+//!
 //! [`transcript`] keeps each conversation in a file, and [`path`] finds the agents and gives them the app's command.
 //! `typecase::agent` is the panel that shows a conversation.
 
@@ -228,6 +232,8 @@ pub struct Briefing {
     /// The person's own MCP servers, given beside the app's, whose tools the agent may use too: another app's, such
     /// as Corkboard's, or a service's.
     pub servers: Vec<Server>,
+    /// A folder the agent may read with its own tools, but not change: [`Briefing::reads`].
+    pub reads: Option<std::path::PathBuf>,
 }
 
 impl Briefing {
@@ -236,7 +242,19 @@ impl Briefing {
             prompt: prompt.into(),
             server,
             servers: Vec::new(),
+            reads: None,
         }
+    }
+
+    /// Lets the agent read `folder`, an absolute path, with its own tools, beside the app's, such as the checkout of
+    /// the pull request it's asked about. It's given only the tools that read: Claude Code its `Read`, `Grep` and
+    /// `Glob`, with the folder added to the ones it works in (`--add-dir`); Pi and Pi in Go their `read`, `grep`,
+    /// `find` and `ls`, and told where the folder is; oh-my-pi the same over ACP. An ACP agent works in the folder,
+    /// and is allowed what it asks to read or search there, and still refused anything that changes a file or runs a
+    /// command. Nothing is written into the folder.
+    pub fn reads(mut self, folder: impl Into<std::path::PathBuf>) -> Self {
+        self.reads = Some(folder.into());
+        self
     }
 
     /// With the person's own MCP servers beside the app's. One named as the app's is left out.
@@ -398,9 +416,20 @@ impl AgentKind {
     }
 
     fn headless(self, briefing: &Briefing, mcp: bool) -> Vec<String> {
+        let reads = briefing.reads.as_ref();
         match self {
             AgentKind::Claude => {
-                vec![
+                // Its tools that read, kept to the folders it works in, which the folder to read is added to. They're
+                // not added to `--allowedTools`: that would let them read anywhere without asking, where now a read
+                // outside those folders asks, and with no one to ask, is refused.
+                let (folder, tools) = match reads {
+                    Some(folder) => (
+                        vec!["--add-dir".to_string(), folder.display().to_string()],
+                        CLAUDE_READS.join(","),
+                    ),
+                    None => (vec![], String::new()),
+                };
+                let mut arguments = vec![
                     "-p".to_string(),
                     "--verbose".to_string(),
                     "--input-format".to_string(),
@@ -412,10 +441,14 @@ impl AgentKind {
                     "--strict-mcp-config".to_string(),
                     "--mcp-config".to_string(),
                     self.mcp_config(briefing),
-                    // None of its own tools, only the app's server's. Allowing Bash for the app's command alone isn't
-                    // enough: Claude Code runs commands it judges read-only, such as `ls` or `cat`, without asking.
+                ];
+                arguments.extend(folder);
+                arguments.extend([
+                    // None of its own tools but those that read, only the app's server's. Allowing Bash for the app's
+                    // command alone isn't enough: Claude Code runs commands it judges read-only, such as `ls` or
+                    // `cat`, without asking.
                     "--tools".to_string(),
-                    String::new(),
+                    tools,
                     "--allowedTools".to_string(),
                     briefing
                         .all_servers()
@@ -424,40 +457,59 @@ impl AgentKind {
                         .join(","),
                     "--append-system-prompt".to_string(),
                     briefing.prompt.clone(),
-                ]
+                ]);
+                arguments
             }
             // oh-my-pi reads `--flag=value`; the others read either, so each takes the form it documents. Its tools are
-            // none of its own: the app's MCP server's still reach it, as it's given them over ACP.
+            // none of its own but those that read, if it's given a folder: the app's MCP server's still reach it, as
+            // it's given them over ACP, and it works in the folder.
             AgentKind::Omp => vec![
                 "acp".to_string(),
-                "--tools=".to_string(),
+                format!(
+                    "--tools={}",
+                    if reads.is_some() {
+                        PI_READS.join(",")
+                    } else {
+                        String::new()
+                    }
+                ),
                 format!("--append-system-prompt={}", briefing.prompt),
             ],
             AgentKind::Acp => vec![],
             // Trusting the folder's own files for the run, so the app's server in it is read, and only its tools.
-            AgentKind::Pi | AgentKind::Pig if mcp => vec![
-                "--mode".to_string(),
-                "rpc".to_string(),
-                "--approve".to_string(),
-                "--tools".to_string(),
-                briefing
-                    .all_servers()
-                    .map(|server| format!("mcp__{}__*", tool_name(&server.name)))
-                    .collect::<Vec<_>>()
-                    .join(","),
-                "--append-system-prompt".to_string(),
-                briefing.prompt.clone(),
-            ],
-            AgentKind::Pi | AgentKind::Pig => [
-                "--mode",
-                "rpc",
-                "--tools",
-                "bash",
-                "--append-system-prompt",
-                &briefing.prompt,
-            ]
-            .map(str::to_string)
-            .to_vec(),
+            // They work in the app's folder, where its project file is, so they're told where the one to read is.
+            AgentKind::Pi | AgentKind::Pig => {
+                let mut tools: Vec<String> = if mcp {
+                    briefing
+                        .all_servers()
+                        .map(|server| format!("mcp__{}__*", tool_name(&server.name)))
+                        .collect()
+                } else {
+                    vec!["bash".to_string()]
+                };
+                if reads.is_some() {
+                    tools.extend(PI_READS.map(str::to_string));
+                }
+                let mut arguments = vec!["--mode".to_string(), "rpc".to_string()];
+                if mcp {
+                    arguments.push("--approve".to_string());
+                }
+                arguments.extend([
+                    "--tools".to_string(),
+                    tools.join(","),
+                    "--append-system-prompt".to_string(),
+                    match reads {
+                        Some(folder) => format!(
+                            "{}\n\nYou may read the folder {} with your read, grep, find and ls tools, giving them its \
+                             absolute path. Change nothing in it.",
+                            briefing.prompt,
+                            folder.display()
+                        ),
+                        None => briefing.prompt.clone(),
+                    },
+                ]);
+                arguments
+            }
         }
     }
 
@@ -565,6 +617,13 @@ impl AgentKind {
         }
     }
 }
+
+/// Claude Code's tools that read files and change nothing, given with a folder to read.
+const CLAUDE_READS: [&str; 3] = ["Read", "Grep", "Glob"];
+
+/// Pi's tools that read files and change nothing, as its `--help` gives them for read-only use; Pi in Go and oh-my-pi
+/// name theirs the same.
+const PI_READS: [&str; 4] = ["read", "grep", "find", "ls"];
 
 /// Talking to an agent, whatever its protocol: the line protocols need nothing kept, and ACP needs its [`acp::Acp`].
 #[derive(Debug)]
@@ -1248,6 +1307,47 @@ mod tests {
                 "omp acp --tools= --append-system-prompt=Be brief.",
                 "pig --mode rpc --tools bash --append-system-prompt Be brief. --session-id S",
             ]
+        );
+    }
+
+    #[test]
+    fn each_agent_given_a_folder_to_read_gets_only_its_tools_that_read() {
+        let briefing = briefing("Be brief.").reads("/src/pull");
+        let session = Session {
+            id: "S".into(),
+            begun: false,
+        };
+        let started = |kind: AgentKind, mcp: bool| {
+            format!(
+                "{} {}",
+                kind.program(),
+                kind.arguments(&briefing, &session, mcp, &Chosen::default())
+                    .join(" ")
+            )
+        };
+        let told = "Be brief.\n\nYou may read the folder /src/pull with your read, grep, find and ls tools, giving them its absolute path. Change nothing in it.";
+        assert_eq!(
+            started(AgentKind::Claude, false),
+            r#"claude -p --verbose --input-format stream-json --output-format stream-json --include-partial-messages --strict-mcp-config --mcp-config {"mcpServers":{"redpen":{"command":"/Applications/Red Pen.app/Contents/MacOS/redpen","args":["mcp"],"env":{"REDPEN_AGENT":"Claude Code"}}}} --add-dir /src/pull --tools Read,Grep,Glob --allowedTools mcp__redpen --append-system-prompt Be brief. --session-id S"#
+        );
+        for kind in [AgentKind::Pi, AgentKind::Pig] {
+            let program = kind.program();
+            assert_eq!(
+                started(kind, true),
+                format!(
+                    "{program} --mode rpc --approve --tools mcp__redpen__*,read,grep,find,ls --append-system-prompt {told} --session-id S"
+                )
+            );
+            assert_eq!(
+                started(kind, false),
+                format!(
+                    "{program} --mode rpc --tools bash,read,grep,find,ls --append-system-prompt {told} --session-id S"
+                )
+            );
+        }
+        assert_eq!(
+            started(AgentKind::Omp, false),
+            "omp acp --tools=read,grep,find,ls --append-system-prompt=Be brief."
         );
     }
 

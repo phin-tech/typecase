@@ -451,6 +451,12 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   (Pi 1.x): the app's server is written into the folder they work in (`.pi/mcp.json`, `.pig/mcp.json`), which is
   trusted for the run (`--approve`), and only its tools are allowed (`--tools 'mcp__app__*'`). An older Pi has only
   its shell, in that folder with the app's command linked into it.
+- **A folder to read**, such as the checkout of the pull request being reviewed, given by `AgentSetup::reads` for
+  each conversation (`Briefing::reads` without the panel). The agent may search and read it with its own tools and
+  change nothing: Claude Code gets `--add-dir` and only `Read`, `Grep` and `Glob`; Pi and Pi in Go only `read`,
+  `grep`, `find` and `ls` beside the app's tools, and the folder's path in their prompt; oh-my-pi the same; an ACP
+  agent works in the folder, and is allowed what it asks to read or search there and refused the rest. A conversation
+  whose folder changes starts its agent again at its next message, going on with its session.
 - **Any ACP agent**, as `AgentKind::Acp`: the app's settings name its command, as an `AcpAgent`, given by
   `AgentSetup::acp`. It gets the app's MCP server, its briefing as its system prompt if it takes one (or else before
   the first message), and is refused permission for anything but the app's own tools, though what it does without
@@ -521,6 +527,7 @@ let setup = AgentSetup::new(
 .conversations(config.join("conversations"))
 .acp(|cx| settings(cx).acp_agent.clone()) // for AgentKind::Acp
 .chosen(|cx, agent| settings(cx).chosen(agent)) // as AgentEvent::Chose said
+.reads(|cx, topic| checkout(cx, topic?)) // a folder the agent may read in each conversation, if any
 .line_height(1.75)
 .place(Place::new(Side::Right, true));
 let panel = cx.new(|cx| AgentPanel::new(setup, window, cx));

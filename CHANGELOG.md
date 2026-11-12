@@ -3,6 +3,21 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- `Briefing::reads(folder)` lets the agent read a folder with its own tools, beside the app's, such as the checkout of
+  the pull request being reviewed. Claude Code gets `--add-dir <folder>` and `--tools Read,Grep,Glob` (not added to
+  `--allowedTools`, so a read outside the folders it works in is still refused); Pi and Pi in Go add `read`, `grep`,
+  `find` and `ls` to their `--tools` and are told the folder's path, still working in the app's folder, where their
+  project file is; oh-my-pi gets `--tools=read,grep,find,ls`; an ACP agent's session works in the folder, and it's
+  allowed what it asks to read or search there (a `read` or `search` tool whose locations are all in the folder), and
+  still refused any edit, delete, move or command. Nothing is written into the folder.
+- `AgentSetup::reads(|cx, topic| …)` gives each conversation its folder, by its topic. It's asked as each message is
+  sent, so a conversation whose folder has changed, as when a pull request has a new head and so a new checkout,
+  starts its agent again, going on with its session. An app that gives none changes nothing.
+
 ## 0.26.1 — 2026-11-12
 
 ### Added

@@ -138,6 +138,8 @@ pub type ChooseAcp = Rc<dyn Fn(&App) -> Option<AcpAgent>>;
 pub type ChosenFor = Rc<dyn Fn(&App, AgentKind) -> Chosen>;
 /// The person's own MCP servers, as the app keeps them.
 pub type ReadServers = Rc<dyn Fn(&App) -> Vec<typecase_agent::Server>>;
+/// The folder the agent may read in a conversation, by its topic, as the app has it: [`AgentSetup::reads`].
+pub type ReadFolder = Rc<dyn Fn(&App, Option<&str>) -> Option<PathBuf>>;
 /// Other apps found on this Mac, as the app knows them.
 pub type ReadFound = Rc<dyn Fn(&App) -> Vec<typecase_agent::discovery::Announced>>;
 
@@ -165,6 +167,9 @@ pub struct AgentSetup {
     /// Other apps on this Mac the person hasn't answered about yet, to ask about at the top of the panel; none for an
     /// app that doesn't look.
     pub found: Option<ReadFound>,
+    /// The folder each conversation's agent may read with its own tools, by the conversation's topic, asked as each
+    /// message is sent; none for an app that gives none.
+    pub reads: Option<ReadFolder>,
     pub wording: Wording,
     /// The line height answers are read at, as a multiple of the text size.
     pub line_height: f32,
@@ -274,6 +279,7 @@ impl AgentSetup {
             chosen: None,
             servers: None,
             found: None,
+            reads: None,
             wording,
             line_height: 1.5,
             width: None,
@@ -324,6 +330,18 @@ impl AgentSetup {
         found: impl Fn(&App) -> Vec<typecase_agent::discovery::Announced> + 'static,
     ) -> Self {
         self.found = Some(Rc::new(found));
+        self
+    }
+
+    /// The folder the agent may read with its own tools in the conversation about a topic, or about nothing in
+    /// particular (`None`), such as the checkout of the pull request it's about ([`Briefing::reads`]). It's asked as
+    /// each message is sent: a conversation whose folder has changed since its agent started, as when a pull request
+    /// has a new head and so a new checkout, starts it again, going on with its session.
+    pub fn reads(
+        mut self,
+        reads: impl Fn(&App, Option<&str>) -> Option<PathBuf> + 'static,
+    ) -> Self {
+        self.reads = Some(Rc::new(reads));
         self
     }
 
@@ -484,6 +502,8 @@ struct Running {
     talk: Talk,
     /// Which start of the agent this is, so the end of one that's been replaced isn't taken for the new one's.
     start: u64,
+    /// The folder it was given to read, so it's started again when the conversation's changes.
+    reads: Option<PathBuf>,
     child: Child,
     stdin: ChildStdin,
 }
@@ -1067,13 +1087,14 @@ impl AgentPanel {
         let kind = (self.setup.agent)(cx);
         self.clock += 1;
         let clock = self.clock;
+        let reads = self.reads(&topic, cx);
         let thread = self.thread(&topic);
         thread.used = clock;
         if thread.stale
             || thread
                 .running
                 .as_ref()
-                .is_some_and(|running| running.kind != kind)
+                .is_some_and(|running| running.kind != kind || running.reads != reads)
         {
             thread.running = None;
             thread.stale = false;
@@ -1112,6 +1133,13 @@ impl AgentPanel {
             }
         }
         thread.busy = true;
+    }
+
+    /// The folder `topic`'s agent may read, as the app says now, as an absolute path without links where it can be
+    /// found.
+    fn reads(&self, topic: &Topic, cx: &App) -> Option<PathBuf> {
+        let folder = (self.setup.reads.as_ref()?)(cx, topic.as_deref())?;
+        Some(std::fs::canonicalize(&folder).unwrap_or(folder))
     }
 
     /// `topic`'s conversation, read from its file the first time it's wanted.
@@ -1503,6 +1531,11 @@ impl AgentPanel {
         if let Some(servers) = &self.setup.servers {
             briefing = briefing.with_servers(servers(cx));
         }
+        // The agent still works in the app's folder, where Pi's project file is; only an ACP agent works in this one.
+        let reads = self.reads(topic, cx);
+        if let Some(folder) = &reads {
+            briefing = briefing.reads(folder.clone());
+        }
         // Pi and Pi in Go with MCP built in are given the app's server in a project file of the folder's, made each start
         // so it names the app as it is now.
         let mcp = matches!(kind, AgentKind::Pi | AgentKind::Pig)
@@ -1612,6 +1645,7 @@ impl AgentPanel {
             label,
             talk,
             start,
+            reads,
             child,
             stdin,
         });
@@ -3081,6 +3115,115 @@ mod tests {
                 "taken back"
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_conversations_agent_is_given_its_folder_to_read_and_started_again_when_it_changes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        use std::cell::RefCell;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::rc::Rc;
+        let root =
+            std::env::temp_dir().join(format!("typecase-panel-reads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (one, two) = (root.join("one"), root.join("two"));
+        for folder in [&one, &two] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let (one, two) = (one.canonicalize().unwrap(), two.canonicalize().unwrap());
+        // A Claude Code that writes down how it was started, then listens.
+        let record = root.join("started");
+        let fake = root.join("fake-claude");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat > /dev/null\n",
+                record.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let starts = || {
+            std::fs::read_to_string(&record)
+                .map(|text| text.lines().map(str::to_string).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        // The agent writes as it starts, on a process of its own.
+        let wait_for = |count: usize| {
+            for _ in 0..100 {
+                if starts().len() >= count {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            starts()
+        };
+
+        cx.update(gpui_kit::init);
+        let reads = Rc::new(RefCell::new(one.clone()));
+        let current = reads.clone();
+        let mut setup = setup(AgentKind::Claude)
+            .command("claude", &fake)
+            .reads(move |_, _| Some(current.borrow().clone()));
+        setup.folder = root.join("agent");
+        let kept = Rc::new(RefCell::new(None));
+        let keep = kept.clone();
+        let (_, cx) = cx.add_window_view(
+            move |window, cx: &mut gpui_kit::Context<gpui_kit::base::Root>| {
+                let panel = cx.new(|cx| super::AgentPanel::new(setup, window, cx));
+                *keep.borrow_mut() = Some(panel.clone());
+                gpui_kit::base::Root::new(panel, window, cx)
+            },
+        );
+        let panel = kept.borrow_mut().take().unwrap();
+        let started = |cx: &mut gpui_kit::VisualTestContext| {
+            panel.read_with(cx, |panel, _| {
+                panel.threads[&panel.looking_at]
+                    .running
+                    .as_ref()
+                    .map(|running| running.start)
+            })
+        };
+        let send = |text: &str, cx: &mut gpui_kit::VisualTestContext| {
+            panel.update(cx, |panel, cx| {
+                let topic = panel.looking_at.clone();
+                panel.thread(&topic).busy = false;
+                panel.send(text.into(), cx);
+            });
+        };
+
+        send("Hi", cx);
+        let first = wait_for(1);
+        assert!(
+            first[0].contains(&format!(
+                "--add-dir {} --tools Read,Grep,Glob",
+                one.display()
+            )),
+            "{first:?}"
+        );
+        let running = started(cx);
+        send("And now?", cx);
+        assert_eq!(started(cx), running, "the same folder keeps the same agent");
+
+        *reads.borrow_mut() = two.clone();
+        send("And the new head?", cx);
+        let both = wait_for(2);
+        assert!(
+            both[1].contains(&format!("--add-dir {}", two.display())),
+            "{both:?}"
+        );
+        assert!(both[1].contains("--resume"), "going on with its session");
+        for folder in [&one, &two] {
+            assert!(
+                std::fs::read_dir(folder).unwrap().next().is_none(),
+                "nothing is written in {}",
+                folder.display()
+            );
+        }
+        drop(panel);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

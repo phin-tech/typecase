@@ -12,6 +12,10 @@
 //! are allowed, and anything else is turned down, since the panel has no way to ask the person. It's told it can't
 //! read or write files or run terminals through the client, so it shouldn't ask to, and is told so if it does.
 //!
+//! Given a folder to read ([`Briefing::reads`]), the agent works in it, so what it reads by a relative path is the
+//! folder's, and is allowed what it asks to read or search there with its own tools. Anything that changes a file or
+//! runs a command is still turned down, in the folder or not.
+//!
 //! What it lets be chosen, its model and effort, is said as [`Heard::Settings`] when the session begins and whenever
 //! it changes, and changed with [`Acp::choose`]. A new session takes what the person chose before ([`Chosen`]) if it's
 //! offered, and the agent's most careful mode ([`settings::CAREFUL`]).
@@ -58,6 +62,8 @@ pub struct Acp {
     servers: Vec<McpServer>,
     /// Their names, so their tools can be allowed.
     server_names: Vec<String>,
+    /// The folder it may read with its own tools, which is where it works.
+    reads: Option<std::path::PathBuf>,
     /// What to tell the agent about the app: as its system prompt if it takes one, or else before the first message
     /// of a new session; none for one that's been given it on its command line.
     briefing: Option<String>,
@@ -93,8 +99,8 @@ pub struct Acp {
 }
 
 impl Acp {
-    /// A conversation in `cwd`, an absolute path, with the app's MCP server from `briefing`, which says the agent's
-    /// name, `agent`, if it asks for it. `resume` is the agent's session to go on with, from before. The briefing's
+    /// A conversation in `cwd`, an absolute path, or in the folder `briefing` gives it to read, if it gives one, with
+    /// the app's MCP server from `briefing`, which says the agent's name, `agent`, if it asks for it. `resume` is the agent's session to go on with, from before. The briefing's
     /// prompt is given unless `prompt_given`, as it is for an agent given it on its command line.
     pub fn new(
         cwd: impl Into<String>,
@@ -120,7 +126,11 @@ impl Acp {
             })
             .collect();
         Acp {
-            cwd: cwd.into(),
+            cwd: match &briefing.reads {
+                Some(folder) => folder.display().to_string(),
+                None => cwd.into(),
+            },
+            reads: briefing.reads.clone(),
             servers,
             server_names: briefing
                 .all_servers()
@@ -421,6 +431,9 @@ impl Acp {
                     if call.raw_input.is_some() {
                         known.raw_input = call.raw_input.clone();
                     }
+                    if !call.locations.is_empty() {
+                        known.locations = call.locations.iter().map(|at| at.path.clone()).collect();
+                    }
                     return say_when_ready(&id, known);
                 }
                 let known = self.tools.entry(id.clone()).or_insert(Known {
@@ -428,6 +441,7 @@ impl Acp {
                     name: call.name.clone(),
                     kind: Some(call.kind),
                     raw_input: call.raw_input.clone(),
+                    locations: call.locations.iter().map(|at| at.path.clone()).collect(),
                     ..Known::default()
                 });
                 known.failed = call.status == ToolCallStatus::Failed;
@@ -484,7 +498,7 @@ impl Acp {
             });
         }
         let known = known.clone();
-        let kinds = if self.is_the_apps(&known) {
+        let kinds = if self.is_the_apps(&known) || self.only_reads(&known) {
             [
                 PermissionOptionKind::AllowOnce,
                 PermissionOptionKind::AllowAlways,
@@ -522,6 +536,21 @@ impl Acp {
         self.server_names
             .iter()
             .any(|server| Self::served_by(tool, server))
+    }
+
+    /// Whether `tool` only reads or searches the folder the agent was given to read: its kind says it reads or
+    /// searches, and every place it names is in the folder. One that names no place is taken at its kind's word, as
+    /// an agent that reads without asking would be. A path is judged as written, with `..` taken away, so a path in
+    /// the folder that's a link out of it isn't caught.
+    fn only_reads(&self, tool: &Known) -> bool {
+        let Some(folder) = &self.reads else {
+            return false;
+        };
+        matches!(tool.kind, Some(ToolKind::Read | ToolKind::Search))
+            && tool
+                .locations
+                .iter()
+                .all(|path| within(folder, &folder.join(path)))
     }
 
     /// Whether `tool` is one of the MCP server `server`'s, by how the agents name them.
@@ -661,6 +690,8 @@ struct Known {
     name: Option<String>,
     kind: Option<ToolKind>,
     raw_input: Option<Value>,
+    /// The files it says it reads or changes.
+    locations: Vec<std::path::PathBuf>,
     /// It's done, or failed, so nothing more is coming to say it by.
     finished: bool,
     failed: bool,
@@ -693,6 +724,34 @@ impl Known {
         if fields.raw_input.is_some() {
             self.raw_input = fields.raw_input.clone();
         }
+        if let Some(locations) = &fields.locations {
+            self.locations = locations.iter().map(|at| at.path.clone()).collect();
+        }
+    }
+}
+
+/// Whether `path` is `folder` or in it, as both are written once `.` and `..` are taken away. A `..` above the root is
+/// never in anything.
+fn within(folder: &std::path::Path, path: &std::path::Path) -> bool {
+    use std::path::Component;
+    fn plain(path: &std::path::Path) -> Option<Vec<Component<'_>>> {
+        let mut parts = vec![];
+        for part in path.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !matches!(parts.pop(), Some(Component::Normal(_))) {
+                        return None;
+                    }
+                }
+                part => parts.push(part),
+            }
+        }
+        Some(parts)
+    }
+    match (plain(folder), plain(path)) {
+        (Some(folder), Some(path)) => path.starts_with(&folder),
+        _ => false,
     }
 }
 
@@ -1291,6 +1350,84 @@ for line in sys.stdin:
             r#"{"jsonrpc":"2.0","id":8,"method":"fs/read_text_file","params":{"sessionId":"s1","path":"/etc/passwd"}}"#,
         ));
         assert_eq!(other[0]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn an_agent_given_a_folder_works_in_it_and_may_read_and_search_only_there() {
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing().reads("/src/pull"),
+            "x",
+            None,
+            true,
+            Chosen::default(),
+        );
+        acp.open();
+        let new = answers(&acp.hear(INITIALIZED));
+        assert_eq!(new[0]["params"]["cwd"], "/src/pull");
+        let options = r#"[{"optionId":"a1","name":"Allow once","kind":"allow_once"},{"optionId":"r1","name":"Reject","kind":"reject_once"}]"#;
+        let mut chosen = |tool: &str| {
+            let ask = format!(
+                r#"{{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{tool},"options":{options}}}}}"#
+            );
+            answers(&acp.hear(&ask))[0]["result"]["outcome"]["optionId"].clone()
+        };
+        for inside in [
+            r#"{"toolCallId":"c1","title":"Read lib.rs","kind":"read","locations":[{"path":"/src/pull/src/lib.rs"}]}"#,
+            r#"{"toolCallId":"c2","title":"Read lib.rs","kind":"read","locations":[{"path":"src/lib.rs"}]}"#,
+            r#"{"toolCallId":"c3","title":"grep todo","kind":"search","locations":[{"path":"/src/pull"}]}"#,
+            r#"{"toolCallId":"c4","title":"grep todo","kind":"search"}"#,
+        ] {
+            assert_eq!(chosen(inside), "a1", "{inside}");
+        }
+        for outside in [
+            r#"{"toolCallId":"c5","title":"Read passwd","kind":"read","locations":[{"path":"/etc/passwd"}]}"#,
+            r#"{"toolCallId":"c6","title":"Read","kind":"read","locations":[{"path":"/src/pull/../secrets"}]}"#,
+            r#"{"toolCallId":"c7","title":"Read","kind":"read","locations":[{"path":"/src/pullover/a"}]}"#,
+            r#"{"toolCallId":"c8","title":"Read","kind":"read","locations":[{"path":"/src/pull/a"},{"path":"/etc/passwd"}]}"#,
+            r#"{"toolCallId":"c9","title":"Fetch","kind":"fetch","locations":[{"path":"/src/pull/a"}]}"#,
+        ] {
+            assert_eq!(chosen(outside), "r1", "{outside}");
+        }
+        // Nothing that changes the folder or runs a command, in it or not.
+        for change in [
+            r#"{"toolCallId":"d1","title":"Edit lib.rs","kind":"edit","locations":[{"path":"/src/pull/src/lib.rs"}]}"#,
+            r#"{"toolCallId":"d2","title":"Delete","kind":"delete","locations":[{"path":"/src/pull/a"}]}"#,
+            r#"{"toolCallId":"d3","title":"Move","kind":"move","locations":[{"path":"/src/pull/a"}]}"#,
+            r#"{"toolCallId":"d4","title":"Run ls","kind":"execute","rawInput":{"command":"ls"},"locations":[{"path":"/src/pull"}]}"#,
+        ] {
+            assert_eq!(chosen(change), "r1", "{change}");
+        }
+    }
+
+    #[test]
+    fn an_agent_given_no_folder_is_refused_what_it_asks_to_read() {
+        let mut acp = Acp::new("/tmp/work", &briefing(), "x", None, true, Chosen::default());
+        let ask = r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"Read","kind":"read","locations":[{"path":"/tmp/work/a"}]},"options":[{"optionId":"a1","name":"Allow once","kind":"allow_once"},{"optionId":"r1","name":"Reject","kind":"reject_once"}]}}"#;
+        assert_eq!(
+            answers(&acp.hear(ask))[0]["result"]["outcome"]["optionId"],
+            "r1"
+        );
+    }
+
+    #[test]
+    fn a_read_asked_by_the_tools_id_alone_is_judged_by_where_it_said_it_reads() {
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing().reads("/src/pull"),
+            "x",
+            None,
+            true,
+            Chosen::default(),
+        );
+        acp.hear(
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Read","kind":"read","locations":[{"path":"/etc/passwd"}]}}}"#,
+        );
+        let ask = r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1"},"options":[{"optionId":"a1","name":"Allow once","kind":"allow_once"},{"optionId":"r1","name":"Reject","kind":"reject_once"}]}}"#;
+        assert_eq!(
+            answers(&acp.hear(ask))[0]["result"]["outcome"]["optionId"],
+            "r1"
+        );
     }
 
     /// An `Acp` with its session `s1` ready, after `initialized`.
