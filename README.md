@@ -535,10 +535,19 @@ conversation finished in the background. MCP servers of the person's own, anothe
 with `AgentSetup::servers`, which the Agent settings offer to paste in as JSON with `AgentSettingsSetup::servers`; call
 `servers_changed` once the app has kept a change. The apps on this Mac find each other's servers with
 `typecase_agent::discovery` (`announce` as the app starts, `found`, and `Decisions` kept in its settings), and ask with
-`typecase::found::ask` at launch, `AgentSetup::found` in the panel and `AgentSettingsSetup::apps` in Settings. `stop`, `clear`, `send_in` and
+`typecase::found::ask` at launch, `AgentSetup::found` in the panel and `typecase::apps_settings::AppsSettings` in Settings. `stop`, `clear`, `send_in` and
 `draft` are the panel's Commands and what the app does with it; the keys and menus are the app's. Running an agent with
 no UI is `typecase-agent`: `AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp`
 is the ACP client on its own), and `transcript` for the files.
+
+### Apps settings
+
+`typecase::apps_settings::AppsSettings` is a page's worth of the other apps installed on this Mac, for an Apps page of
+the app's Settings of its own: `AppsSettings::new(found, decisions, on_chose).translated(..).group(cx)` gives a
+`SettingGroup` with an item for each app found, saying what it offers (its tools, its command, its actions) beside a
+switch for whether the agent may use it. Switching one off is Never, so it isn't asked about again. `on_chose` is given
+the new `Decisions` for the app to keep; the Agent panel's `servers_changed` follows. It replaces
+`AgentSettingsSetup::apps`, which still works but puts the list on the Agent page.
 
 ### Agent settings
 

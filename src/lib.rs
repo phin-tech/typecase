@@ -46,6 +46,7 @@
 
 pub mod agent;
 pub mod agent_settings;
+pub mod apps_settings;
 pub mod date_prompt;
 #[cfg(feature = "driver")]
 pub mod driver;
