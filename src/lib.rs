@@ -51,6 +51,7 @@ pub mod date_prompt;
 pub mod driver;
 pub mod filter_bar;
 pub mod font_picker;
+pub mod found;
 pub mod help;
 pub mod leader;
 pub mod overlay;

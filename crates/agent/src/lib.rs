@@ -15,6 +15,7 @@
 //! `typecase::agent` is the panel that shows a conversation.
 
 pub mod acp;
+pub mod discovery;
 pub mod path;
 pub mod registry;
 pub mod settings;
@@ -92,6 +93,9 @@ pub struct Server {
     pub agent_variable: Option<String>,
     /// What it's run with in its environment besides the agent's, as an API key.
     pub env: std::collections::BTreeMap<String, String>,
+    /// The name its program answers to as a command line too, as another app's does (`corkboard`), put on the
+    /// agent's `PATH` by it, for an agent with a shell.
+    pub cli: Option<String>,
 }
 
 impl Server {
@@ -103,7 +107,14 @@ impl Server {
             args: Vec::new(),
             agent_variable: None,
             env: Default::default(),
+            cli: None,
         }
+    }
+
+    /// Its program is a command line too, put on the agent's `PATH` as `name`.
+    pub fn cli(mut self, name: impl Into<String>) -> Self {
+        self.cli = Some(name.into());
+        self
     }
 
     /// With `value` for `name` in its environment.

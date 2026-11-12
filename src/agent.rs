@@ -138,6 +138,8 @@ pub type ChooseAcp = Rc<dyn Fn(&App) -> Option<AcpAgent>>;
 pub type ChosenFor = Rc<dyn Fn(&App, AgentKind) -> Chosen>;
 /// The person's own MCP servers, as the app keeps them.
 pub type ReadServers = Rc<dyn Fn(&App) -> Vec<typecase_agent::Server>>;
+/// Other apps found on this Mac, as the app knows them.
+pub type ReadFound = Rc<dyn Fn(&App) -> Vec<typecase_agent::discovery::Announced>>;
 
 /// How an app sets up its Agent panel.
 #[non_exhaustive]
@@ -160,6 +162,9 @@ pub struct AgentSetup {
     /// The person's own MCP servers, as the app keeps them, given beside the app's to each agent as it starts; none
     /// for an app that offers none.
     pub servers: Option<ReadServers>,
+    /// Other apps on this Mac the person hasn't answered about yet, to ask about at the top of the panel; none for an
+    /// app that doesn't look.
+    pub found: Option<ReadFound>,
     pub wording: Wording,
     /// The line height answers are read at, as a multiple of the text size.
     pub line_height: f32,
@@ -268,6 +273,7 @@ impl AgentSetup {
             acp: None,
             chosen: None,
             servers: None,
+            found: None,
             wording,
             line_height: 1.5,
             width: None,
@@ -307,6 +313,17 @@ impl AgentSetup {
         servers: impl Fn(&App) -> Vec<typecase_agent::Server> + 'static,
     ) -> Self {
         self.servers = Some(Rc::new(servers));
+        self
+    }
+
+    /// Other apps found on this Mac that the person hasn't answered about yet
+    /// ([`typecase_agent::discovery::Decisions::undecided`]). The panel asks about the first at its top, and says the
+    /// answer as [`AgentEvent::Found`].
+    pub fn found(
+        mut self,
+        found: impl Fn(&App) -> Vec<typecase_agent::discovery::Announced> + 'static,
+    ) -> Self {
+        self.found = Some(Rc::new(found));
         self
     }
 
@@ -426,6 +443,12 @@ pub enum AgentEvent {
     /// The agent finished answering in the conversation about this topic, or about nothing in particular, while
     /// another was showing, for the app to say so.
     Answered(Option<String>),
+    /// The person answered about another app found on this Mac ([`AgentSetup::found`]): whether the agent may use
+    /// its tools, for the app to keep as [`typecase_agent::discovery::Decisions`].
+    Found {
+        id: String,
+        answer: typecase_agent::discovery::Answer,
+    },
 }
 
 /// What's been said in a conversation, in order. A conversation is only added to, never edited or trimmed: the
@@ -563,6 +586,8 @@ pub struct AgentPanel {
     pickers: HashMap<String, (Entity<SettingPicker>, Subscription)>,
     place: Place,
     general_switch: GeneralSwitch,
+    /// Apps found that the person said not now to, not asked about again while the app runs.
+    not_now: HashSet<String>,
     /// Runs of tool calls opened to show each, by their conversation and the index of the first in it, which stays
     /// the same as the run grows.
     tools_open: HashSet<(Topic, usize)>,
@@ -643,6 +668,7 @@ impl AgentPanel {
             place,
             general_switch: GeneralSwitch::default(),
             tools_open: HashSet::new(),
+            not_now: HashSet::new(),
             offer_agents: false,
             slide: None,
             _slid: None,
@@ -1438,6 +1464,21 @@ impl AgentPanel {
             std::fs::create_dir_all(&folder)
                 .map_err(|error| format!("{}: {error}", folder.display()))?;
         }
+        // The other apps' command lines beside the app's own, for an agent with a shell.
+        let others: Vec<(String, PathBuf)> = self
+            .setup
+            .servers
+            .as_ref()
+            .map(|servers| servers(cx))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|server| Some((server.cli?, PathBuf::from(server.command))))
+            .filter(|(_, program)| program.is_absolute())
+            .collect();
+        for (name, program) in &others {
+            // One that can't be linked is left out: its MCP server still reaches the agent.
+            let _ = path::link_command(&folder, name, program);
+        }
         let search = path::search_path(&folder.join("bin"));
         let acp = self.acp_agent(kind, cx);
         let (name, label) = match &acp {
@@ -1466,6 +1507,14 @@ impl AgentPanel {
         // so it names the app as it is now.
         let mcp = matches!(kind, AgentKind::Pi | AgentKind::Pig)
             && path::has_builtin_mcp(&program, &search);
+        // A Pi without MCP works through its shell, so it's told the other apps' commands are there too.
+        if matches!(kind, AgentKind::Pi | AgentKind::Pig) && !mcp && !others.is_empty() {
+            let names: Vec<&str> = others.iter().map(|(name, _)| name.as_str()).collect();
+            briefing.prompt.push_str(&format!(
+                "\n\nThe person's other apps' commands are on your PATH too, each saying what it does with --help: {}.",
+                names.join(", ")
+            ));
+        }
         let chosen = self.chosen_for(kind, cx);
         if matches!(kind, AgentKind::Pi | AgentKind::Pig) {
             self.builtin_mcp.insert(kind, mcp);
@@ -2333,6 +2382,72 @@ impl Render for AgentPanel {
                         .child(wording.say("⌘. stops", &[])),
                 )
         });
+        // Another app found on this Mac, not yet answered about: asked about at the top, once, until it's answered.
+        let found = self
+            .setup
+            .found
+            .as_ref()
+            .map(|found| found(cx))
+            .unwrap_or_default()
+            .into_iter()
+            .find(|app| !self.not_now.contains(&app.id))
+            .map(|app| {
+                let answer = |answer: typecase_agent::discovery::Answer, id: String| {
+                    cx.listener(move |this, _, _, cx| {
+                        if answer == typecase_agent::discovery::Answer::NotNow {
+                            this.not_now.insert(id.clone());
+                        }
+                        cx.emit(AgentEvent::Found {
+                            id: id.clone(),
+                            answer,
+                        });
+                        cx.notify();
+                    })
+                };
+                use typecase_agent::discovery::Answer;
+                v_flex()
+                    .id("agent-found")
+                    .mx_4()
+                    .mb_2()
+                    .p_3()
+                    .gap_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.secondary)
+                    .text_sm()
+                    .child(wording.say(
+                        "%{app} is on this Mac. Let %{agent} use %{app}'s tools too?",
+                        &[("app", &app.title), ("agent", &label)],
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("found-allow")
+                                    .debug_selector(|| "found-allow".into())
+                                    .small()
+                                    .primary()
+                                    .label(wording.say("Allow", &[]))
+                                    .on_click(answer(Answer::Allow, app.id.clone())),
+                            )
+                            .child(
+                                Button::new("found-not-now")
+                                    .debug_selector(|| "found-not-now".into())
+                                    .small()
+                                    .label(wording.say("Not now", &[]))
+                                    .on_click(answer(Answer::NotNow, app.id.clone())),
+                            )
+                            .child(
+                                Button::new("found-never")
+                                    .debug_selector(|| "found-never".into())
+                                    .small()
+                                    .ghost()
+                                    .label(wording.say("Never", &[]))
+                                    .on_click(answer(Answer::Never, app.id.clone())),
+                            ),
+                    )
+            });
         // Queued while the agent answers, after the conversation and apart from it, until each is said.
         let waiting_label = wording.say("Waiting to send", &[]);
         let take_back = wording.say("Don't send it", &[]);
@@ -2569,6 +2684,7 @@ impl Render for AgentPanel {
             .when(!menus.is_empty(), |panel| {
                 panel.child(h_flex().px_2().pb_1().gap_1().children(menus))
             })
+            .children(found)
             .child(
                 v_flex()
                     .id("agent-said")
@@ -3086,6 +3202,46 @@ mod tests {
         assert!(
             copied.as_deref().is_some_and(|text| text.contains("pool")),
             "copied {copied:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn another_app_found_is_asked_about_until_its_answered(cx: &mut gpui_kit::TestAppContext) {
+        use super::AgentEvent;
+        use typecase_agent::Server;
+        use typecase_agent::discovery::{Announced, Answer};
+        let (panel, said, cx) = claude_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.setup.found = Some(std::rc::Rc::new(|_| {
+                vec![
+                    Announced::new("corkboard", "Corkboard", &Server::new("x", "/bin/sh")),
+                    Announced::new("microfiche", "Microfiche", &Server::new("x", "/bin/sh")),
+                ]
+            }));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let click = |name: &'static str, cx: &mut gpui_kit::VisualTestContext| {
+            let bounds = cx.debug_bounds(name).expect(name);
+            cx.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+        };
+        click("found-not-now", cx);
+        assert_eq!(
+            *said.borrow(),
+            [AgentEvent::Found {
+                id: "corkboard".into(),
+                answer: Answer::NotNow
+            }]
+        );
+        // The next is asked about now, and Corkboard not again while the app runs.
+        click("found-allow", cx);
+        assert_eq!(
+            said.borrow().last(),
+            Some(&AgentEvent::Found {
+                id: "microfiche".into(),
+                answer: Answer::Allow
+            })
         );
     }
 

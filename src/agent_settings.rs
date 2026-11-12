@@ -13,6 +13,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingItem};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
@@ -27,6 +28,8 @@ pub type ReadAgent = Rc<dyn Fn(&App) -> AgentKind>;
 pub type ReadAcp = Rc<dyn Fn(&App) -> Option<AcpChoice>>;
 pub type ReadChosen = Rc<dyn Fn(&App, AgentKind) -> Chosen>;
 pub type ReadServers = Rc<dyn Fn(&App) -> Vec<typecase_agent::Server>>;
+pub type ReadFound = Rc<dyn Fn(&App) -> Vec<typecase_agent::discovery::Announced>>;
+pub type ReadDecisions = Rc<dyn Fn(&App) -> typecase_agent::discovery::Decisions>;
 
 /// How an app sets up its Agent settings.
 #[non_exhaustive]
@@ -43,6 +46,9 @@ pub struct AgentSettingsSetup {
     /// The person's own MCP servers, as the app keeps them, given to the agent beside the app's; none for an app
     /// that offers none, whose Settings then have no item for them.
     pub servers: Option<ReadServers>,
+    /// The other apps found on this Mac, and what the person said about each; none for an app that doesn't look,
+    /// whose Settings then have no item for them.
+    pub apps: Option<(ReadFound, ReadDecisions)>,
     /// Translates the part's words, given in English with `%{name}` where something goes.
     pub translate: Rc<dyn Fn(&str) -> String>,
 }
@@ -64,6 +70,7 @@ impl AgentSettingsSetup {
             acp: Rc::new(acp),
             chosen: Rc::new(chosen),
             servers: None,
+            apps: None,
             translate: Rc::new(str::to_string),
         }
     }
@@ -75,6 +82,17 @@ impl AgentSettingsSetup {
         servers: impl Fn(&App) -> Vec<typecase_agent::Server> + 'static,
     ) -> Self {
         self.servers = Some(Rc::new(servers));
+        self
+    }
+
+    /// Lists the other apps `found` on this Mac, each with a switch for whether the agent may use its tools, as
+    /// `decisions` keeps it. A change is said as [`AgentSettingsEvent::ChoseApps`].
+    pub fn apps(
+        mut self,
+        found: impl Fn(&App) -> Vec<typecase_agent::discovery::Announced> + 'static,
+        decisions: impl Fn(&App) -> typecase_agent::discovery::Decisions + 'static,
+    ) -> Self {
+        self.apps = Some((Rc::new(found), Rc::new(decisions)));
         self
     }
 
@@ -98,6 +116,9 @@ pub enum AgentSettingsEvent {
     /// The person's own MCP servers, as they are now, for the app to keep and give the Agent panel; call
     /// [`crate::agent::AgentPanel::servers_changed`] after.
     ChoseServers(Vec<typecase_agent::Server>),
+    /// Whether the agent may use each of the other apps' tools, as the person now says, for the app to keep and give
+    /// the Agent panel; call [`crate::agent::AgentPanel::servers_changed`] after.
+    ChoseApps(typecase_agent::discovery::Decisions),
 }
 
 /// Where making a registry agent ready has got to.
@@ -238,6 +259,14 @@ impl AgentSettings {
                 .keywords(["model", "effort", "thinking", "reasoning"]),
         ]
         .into_iter()
+        .chain(this.read(cx).setup.apps.is_some().then(|| {
+            SettingItem::new(say("Your other apps"), drawn(Self::apps_list))
+                .description(say(
+                    "The other apps on this Mac that offer the agent their tools. Switch one on and the agent can use \
+                     them.",
+                ))
+                .keywords(["apps", "corkboard", "microfiche", "red pen", "tools", "mcp", "found"])
+        }))
         .chain(this.read(cx).setup.servers.is_some().then(|| {
             SettingItem::new(say("MCP servers"), drawn(Self::servers_list))
                 .description(say(
@@ -315,6 +344,52 @@ impl AgentSettings {
                     .text_sm()
                     .text_color(if worked { muted } else { danger })
                     .child(said)
+            }))
+            .into_any_element()
+    }
+
+    /// The other apps found, each with a switch for whether the agent may use its tools.
+    fn apps_list(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some((found, decisions)) = self.setup.apps.clone() else {
+            return div().into_any_element();
+        };
+        let (found, decisions) = (found(cx), decisions(cx));
+        let muted = cx.theme().muted_foreground;
+        if found.is_empty() {
+            return div()
+                .w(rems(15.))
+                .text_sm()
+                .text_color(muted)
+                .child(self.say("None found yet. Each app says it's here the first time it opens."))
+                .into_any_element();
+        }
+        v_flex()
+            .w(rems(15.))
+            .gap_2()
+            .children(found.into_iter().map(|app| {
+                let on = decisions.allowed.contains(&app.id);
+                let id = app.id.clone();
+                h_flex()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().child(app.title.clone()))
+                    .child(
+                        Switch::new(SharedString::from(format!("app-{id}")))
+                            .checked(on)
+                            .on_click(cx.listener(move |this, on: &bool, window, cx| {
+                                use typecase_agent::discovery::Answer;
+                                let Some((_, decisions)) = this.setup.apps.clone() else {
+                                    return;
+                                };
+                                let answer = if *on { Answer::Allow } else { Answer::Never };
+                                let decisions = decisions(cx).answered(&id, answer);
+                                this.chose(
+                                    vec![AgentSettingsEvent::ChoseApps(decisions)],
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
             }))
             .into_any_element()
     }
