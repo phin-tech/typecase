@@ -136,6 +136,8 @@ pub type ChooseAcp = Rc<dyn Fn(&App) -> Option<AcpAgent>>;
 
 /// What the app kept of what was chosen for each agent, from [`AgentEvent::Chose`].
 pub type ChosenFor = Rc<dyn Fn(&App, AgentKind) -> Chosen>;
+/// The person's own MCP servers, as the app keeps them.
+pub type ReadServers = Rc<dyn Fn(&App) -> Vec<typecase_agent::Server>>;
 
 /// How an app sets up its Agent panel.
 #[non_exhaustive]
@@ -155,6 +157,9 @@ pub struct AgentSetup {
     pub acp: Option<ChooseAcp>,
     /// The model and effort chosen for each agent before, as the app kept them; none for each agent's own.
     pub chosen: Option<ChosenFor>,
+    /// The person's own MCP servers, as the app keeps them, given beside the app's to each agent as it starts; none
+    /// for an app that offers none.
+    pub servers: Option<ReadServers>,
     pub wording: Wording,
     /// The line height answers are read at, as a multiple of the text size.
     pub line_height: f32,
@@ -262,6 +267,7 @@ impl AgentSetup {
             agent: Rc::new(agent),
             acp: None,
             chosen: None,
+            servers: None,
             wording,
             line_height: 1.5,
             width: None,
@@ -291,6 +297,16 @@ impl AgentSetup {
     /// The ACP agent the app's settings name, for [`AgentKind::Acp`].
     pub fn acp(mut self, acp: impl Fn(&App) -> Option<AcpAgent> + 'static) -> Self {
         self.acp = Some(Rc::new(acp));
+        self
+    }
+
+    /// The person's own MCP servers, as the app keeps them, given to each agent beside the app's. Call
+    /// [`AgentPanel::servers_changed`] when they change.
+    pub fn servers(
+        mut self,
+        servers: impl Fn(&App) -> Vec<typecase_agent::Server> + 'static,
+    ) -> Self {
+        self.servers = Some(Rc::new(servers));
         self
     }
 
@@ -642,6 +658,17 @@ impl AgentPanel {
     /// [`AgentEvent::ChoseAgent`] or saving its settings. It reads [`AgentSetup::agent`] and [`AgentSetup::acp`] again,
     /// asks the agent what it offers, and shows that in the header.
     pub fn agent_changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    /// Tells it the person's own MCP servers ([`AgentSetup::servers`]) have changed. Each agent running is started
+    /// again at its next message, going on with its session, so it's given them as they are now.
+    pub fn servers_changed(&mut self, cx: &mut Context<Self>) {
+        for thread in self.threads.values_mut() {
+            if thread.running.is_some() {
+                thread.stale = true;
+            }
+        }
         cx.notify();
     }
 
@@ -1431,7 +1458,10 @@ impl AgentPanel {
         })?;
         // ACP asks for where the agent works as an absolute path.
         let cwd = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-        let briefing = self.setup.briefing.clone();
+        let mut briefing = self.setup.briefing.clone();
+        if let Some(servers) = &self.setup.servers {
+            briefing = briefing.with_servers(servers(cx));
+        }
         // Pi and Pi in Go with MCP built in are given the app's server in a project file of the folder's, made each start
         // so it names the app as it is now.
         let mcp = matches!(kind, AgentKind::Pi | AgentKind::Pig)

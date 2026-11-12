@@ -531,7 +531,9 @@ panel.update(cx, |panel, cx| panel.agent_changed(cx));
 
 `AgentEvent::Link` brings back links in an answer to the app's own things (links to the web open by themselves),
 `AgentEvent::Resized` the width to keep, `AgentEvent::Chose` the model and effort, and `AgentEvent::Answered` a
-conversation finished in the background. `stop`, `clear`, `send_in` and
+conversation finished in the background. MCP servers of the person's own, another app's or a service's, go beside the app's
+with `AgentSetup::servers`, which the Agent settings offer to paste in as JSON with `AgentSettingsSetup::servers`; call
+`servers_changed` once the app has kept a change. `stop`, `clear`, `send_in` and
 `draft` are the panel's Commands and what the app does with it; the keys and menus are the app's. Running an agent with
 no UI is `typecase-agent`: `AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp`
 is the ACP client on its own), and `transcript` for the files.

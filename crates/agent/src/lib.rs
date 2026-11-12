@@ -77,7 +77,8 @@ impl AcpAgent {
     }
 }
 
-/// The app's MCP server, which is all Claude Code may use.
+/// An MCP server the agent is given: the app's, or one of the person's own beside it ([`Briefing::with_servers`]).
+/// The agent may use these servers' tools and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Server {
@@ -89,6 +90,8 @@ pub struct Server {
     /// A variable the server is given the agent's name in, so what it writes says who wrote it. The Pi family's
     /// shell is given it too, for the app's command.
     pub agent_variable: Option<String>,
+    /// What it's run with in its environment besides the agent's, as an API key.
+    pub env: std::collections::BTreeMap<String, String>,
 }
 
 impl Server {
@@ -99,7 +102,23 @@ impl Server {
             command: command.into(),
             args: Vec::new(),
             agent_variable: None,
+            env: Default::default(),
         }
+    }
+
+    /// With `value` for `name` in its environment.
+    pub fn env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.insert(name.into(), value.into());
+        self
+    }
+
+    /// Its environment: the agent's name in [`Server::agent_variable`], if it takes it, and its own.
+    fn environment(&self, agent: &str) -> std::collections::BTreeMap<String, String> {
+        let mut env = self.env.clone();
+        if let Some(variable) = &self.agent_variable {
+            env.insert(variable.clone(), agent.to_string());
+        }
+        env
     }
 
     /// Served by the command with `args`.
@@ -115,6 +134,79 @@ impl Server {
     }
 }
 
+/// The MCP servers `text` declares, as they're written to be pasted into Claude Desktop, Cursor or Claude Code:
+/// `{"mcpServers": {"name": {"command": …, "args": […], "env": {…}}}}`, or the servers without `mcpServers` around
+/// them, or one server's own `{"command": …}` named `name`. A server over HTTP, with a `url` and no `command`, isn't
+/// one an agent here can be given yet, and says so.
+pub fn servers_from_json(text: &str, name: Option<&str>) -> Result<Vec<Server>, String> {
+    let value: Value =
+        serde_json::from_str(text.trim()).map_err(|error| format!("That isn't JSON: {error}"))?;
+    let declared = value.get("mcpServers").unwrap_or(&value);
+    let Some(entries) = declared.as_object() else {
+        return Err("That's JSON, but not MCP servers.".to_string());
+    };
+    let one = entries.contains_key("command") || entries.contains_key("url");
+    let entries: Vec<(String, &Value)> = if one {
+        let name = name
+            .filter(|name| !name.trim().is_empty())
+            .ok_or("That's one server without a name: give it one.")?;
+        vec![(name.trim().to_string(), declared)]
+    } else {
+        entries
+            .iter()
+            .map(|(name, entry)| (name.clone(), entry))
+            .collect()
+    };
+    let mut servers = vec![];
+    for (name, entry) in entries {
+        let Some(command) = entry.get("command").and_then(Value::as_str) else {
+            return Err(if entry.get("url").is_some() {
+                format!(
+                    "{name} is reached over HTTP, which the agent can't be given yet: only one it runs."
+                )
+            } else {
+                format!("{name} has no command to run.")
+            });
+        };
+        let mut server = Server::new(name, command);
+        server.args = entry
+            .get("args")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|arg| arg.as_str().map(str::to_string))
+            .collect();
+        for (variable, value) in entry
+            .get("env")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(value) = value.as_str() {
+                server = server.env(variable.clone(), value);
+            }
+        }
+        servers.push(server);
+    }
+    if servers.is_empty() {
+        return Err("That has no MCP servers in it.".to_string());
+    }
+    Ok(servers)
+}
+
+/// `servers` as [`servers_from_json`] reads them, for the person to see and change.
+pub fn servers_to_json(servers: &[Server]) -> String {
+    let mut declared = serde_json::Map::new();
+    for server in servers {
+        let mut entry = json!({ "command": server.command, "args": server.args });
+        if !server.env.is_empty() {
+            entry["env"] = json!(server.env);
+        }
+        declared.insert(server.name.clone(), entry);
+    }
+    format!("{:#}", json!({ "mcpServers": declared }))
+}
+
 /// Everything an Agent needs to start: what to tell it about the app, and how to reach the app's MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -122,6 +214,9 @@ pub struct Briefing {
     /// Appended to the agent's own system prompt.
     pub prompt: String,
     pub server: Server,
+    /// The person's own MCP servers, given beside the app's, whose tools the agent may use too: another app's, such
+    /// as Corkboard's, or a service's.
+    pub servers: Vec<Server>,
 }
 
 impl Briefing {
@@ -129,7 +224,23 @@ impl Briefing {
         Self {
             prompt: prompt.into(),
             server,
+            servers: Vec::new(),
         }
+    }
+
+    /// With the person's own MCP servers beside the app's. One named as the app's is left out.
+    pub fn with_servers(mut self, servers: impl IntoIterator<Item = Server>) -> Self {
+        let app = self.server.name.clone();
+        self.servers = servers
+            .into_iter()
+            .filter(|server| server.name != app)
+            .collect();
+        self
+    }
+
+    /// Every server the agent is given: the app's, then the person's.
+    pub fn all_servers(&self) -> impl Iterator<Item = &Server> {
+        std::iter::once(&self.server).chain(&self.servers)
     }
 }
 
@@ -278,7 +389,6 @@ impl AgentKind {
     fn headless(self, briefing: &Briefing, mcp: bool) -> Vec<String> {
         match self {
             AgentKind::Claude => {
-                let server = &briefing.server;
                 vec![
                     "-p".to_string(),
                     "--verbose".to_string(),
@@ -290,13 +400,17 @@ impl AgentKind {
                     // Only the app's server, not every one the person has set up, so it starts quickly.
                     "--strict-mcp-config".to_string(),
                     "--mcp-config".to_string(),
-                    self.mcp_config(server),
+                    self.mcp_config(briefing),
                     // None of its own tools, only the app's server's. Allowing Bash for the app's command alone isn't
                     // enough: Claude Code runs commands it judges read-only, such as `ls` or `cat`, without asking.
                     "--tools".to_string(),
                     String::new(),
                     "--allowedTools".to_string(),
-                    format!("mcp__{}", server.name),
+                    briefing
+                        .all_servers()
+                        .map(|server| format!("mcp__{}", server.name))
+                        .collect::<Vec<_>>()
+                        .join(","),
                     "--append-system-prompt".to_string(),
                     briefing.prompt.clone(),
                 ]
@@ -315,7 +429,11 @@ impl AgentKind {
                 "rpc".to_string(),
                 "--approve".to_string(),
                 "--tools".to_string(),
-                format!("mcp__{}__*", tool_name(&briefing.server.name)),
+                briefing
+                    .all_servers()
+                    .map(|server| format!("mcp__{}__*", tool_name(&server.name)))
+                    .collect::<Vec<_>>()
+                    .join(","),
                 "--append-system-prompt".to_string(),
                 briefing.prompt.clone(),
             ],
@@ -341,38 +459,56 @@ impl AgentKind {
             AgentKind::Pig => ".pig/mcp.json",
             _ => return None,
         };
-        let server = &briefing.server;
-        let mut entry =
-            json!({ "command": server.command, "args": server.args, "exposure": "direct" });
-        if let Some(variable) = &server.agent_variable {
-            entry["env"] = json!({ variable: agent });
+        let mut servers = serde_json::Map::new();
+        for server in briefing.all_servers() {
+            let mut entry =
+                json!({ "command": server.command, "args": server.args, "exposure": "direct" });
+            let env = server.environment(agent);
+            if !env.is_empty() {
+                entry["env"] = json!(env);
+            }
+            servers.insert(server.name.clone(), entry);
         }
-        let config = json!({ "mcpServers": { server.name.clone(): entry } });
+        let config = json!({ "mcpServers": servers });
         Some((file, format!("{config:#}\n")))
     }
 
-    /// Claude Code's MCP configuration: only `server`, given the agent's name if it asks for it. Written out, not
-    /// built with `json!`, so the keys keep this order however serde_json is built.
-    fn mcp_config(self, server: &Server) -> String {
-        let args: Vec<String> = server
-            .args
-            .iter()
-            .map(|arg| Value::from(arg.as_str()).to_string())
+    /// Claude Code's MCP configuration: only the briefing's servers, each given the agent's name if it asks for it.
+    /// Written out, not built with `json!`, so the keys keep this order however serde_json is built.
+    fn mcp_config(self, briefing: &Briefing) -> String {
+        let entries: Vec<String> = briefing
+            .all_servers()
+            .map(|server| {
+                let args: Vec<String> = server
+                    .args
+                    .iter()
+                    .map(|arg| Value::from(arg.as_str()).to_string())
+                    .collect();
+                let env: Vec<String> = server
+                    .environment(self.label())
+                    .iter()
+                    .map(|(name, value)| {
+                        format!(
+                            "{}:{}",
+                            Value::from(name.as_str()),
+                            Value::from(value.as_str())
+                        )
+                    })
+                    .collect();
+                let env = if env.is_empty() {
+                    String::new()
+                } else {
+                    format!(r#","env":{{{}}}"#, env.join(","))
+                };
+                format!(
+                    r#"{}:{{"command":{},"args":[{}]{env}}}"#,
+                    Value::from(server.name.as_str()),
+                    Value::from(server.command.as_str()),
+                    args.join(",")
+                )
+            })
             .collect();
-        let env = match &server.agent_variable {
-            Some(variable) => format!(
-                r#","env":{{{}:{}}}"#,
-                Value::from(variable.as_str()),
-                Value::from(self.label())
-            ),
-            None => String::new(),
-        };
-        format!(
-            r#"{{"mcpServers":{{{}:{{"command":{},"args":[{}]{env}}}}}}}"#,
-            Value::from(server.name.as_str()),
-            Value::from(server.command.as_str()),
-            args.join(",")
-        )
+        format!(r#"{{"mcpServers":{{{}}}}}"#, entries.join(","))
     }
 
     /// The line that sends the agent `message` from the person, for the protocols that need nothing set up first. An
@@ -775,15 +911,7 @@ pub fn offered(
         (AgentKind::Acp, None) => return Err("no ACP agent is chosen".to_string()),
         (AgentKind::Acp, Some(acp)) => (find(&acp.command)?, acp.args.clone(), acp.env.clone()),
         (AgentKind::Omp, _) => {
-            let briefing = Briefing {
-                prompt: String::new(),
-                server: Server {
-                    name: String::new(),
-                    command: String::new(),
-                    args: vec![],
-                    agent_variable: None,
-                },
-            };
+            let briefing = Briefing::new(String::new(), Server::new(String::new(), String::new()));
             let args = kind.arguments(&briefing, &Session::new(), false, chosen);
             (find(kind.program())?, args, Default::default())
         }
@@ -809,15 +937,79 @@ mod tests {
     }
 
     fn briefing(prompt: &str) -> Briefing {
-        Briefing {
-            prompt: prompt.into(),
-            server: Server {
-                name: "redpen".into(),
-                command: "/Applications/Red Pen.app/Contents/MacOS/redpen".into(),
-                args: vec!["mcp".into()],
-                agent_variable: Some("REDPEN_AGENT".into()),
-            },
-        }
+        Briefing::new(
+            prompt,
+            Server::new("redpen", "/Applications/Red Pen.app/Contents/MacOS/redpen")
+                .args(["mcp"])
+                .agent_variable("REDPEN_AGENT"),
+        )
+    }
+
+    #[test]
+    fn pasted_mcp_servers_are_read_however_they_were_written_to_be_pasted() {
+        use super::{servers_from_json, servers_to_json};
+        let desktop = r#"{"mcpServers": {"corkboard": {"command": "corkboard", "args": ["mcp"]},
+            "linear": {"command": "npx", "args": ["-y", "@linear/mcp"], "env": {"LINEAR_API_KEY": "k"}}}}"#;
+        let servers = servers_from_json(desktop, None).unwrap();
+        assert_eq!(servers.len(), 2);
+        assert_eq!(
+            servers[0],
+            Server::new("corkboard", "corkboard").args(["mcp"])
+        );
+        assert_eq!(servers[1].env["LINEAR_API_KEY"], "k");
+        // Back as it was read, to be changed and pasted again.
+        assert_eq!(
+            servers_from_json(&servers_to_json(&servers), None).unwrap(),
+            servers
+        );
+        // Without `mcpServers` around them, or one server's own, named.
+        let bare = r#"{"corkboard": {"command": "corkboard", "args": ["mcp"]}}"#;
+        assert_eq!(servers_from_json(bare, None).unwrap()[0].name, "corkboard");
+        let one = r#"{"command": "corkboard", "args": ["mcp"]}"#;
+        assert!(servers_from_json(one, None).is_err(), "needs a name");
+        assert_eq!(
+            servers_from_json(one, Some("cork")).unwrap()[0].name,
+            "cork"
+        );
+        // Ones it can't use say why.
+        let remote = r#"{"mcpServers": {"remote": {"url": "https://example.com/mcp"}}}"#;
+        assert!(
+            servers_from_json(remote, None)
+                .unwrap_err()
+                .contains("HTTP")
+        );
+        assert!(
+            servers_from_json("nope", None)
+                .unwrap_err()
+                .contains("isn't JSON")
+        );
+    }
+
+    #[test]
+    fn claude_code_and_pi_are_given_the_persons_own_servers_beside_the_apps() {
+        let briefing = briefing("Be brief.").with_servers([
+            Server::new("corkboard", "corkboard").args(["mcp"]),
+            Server::new("redpen", "/elsewhere"),
+        ]);
+        assert_eq!(
+            briefing.servers.len(),
+            1,
+            "one named as the app's is left out"
+        );
+        let claude =
+            AgentKind::Claude.arguments(&briefing, &Session::new(), true, &Chosen::default());
+        let at = |flag: &str| claude[claude.iter().position(|a| a == flag).unwrap() + 1].clone();
+        assert!(
+            at("--mcp-config").contains(r#""corkboard":{"command":"corkboard","args":["mcp"]}"#)
+        );
+        assert_eq!(at("--allowedTools"), "mcp__redpen,mcp__corkboard");
+        let pi = AgentKind::Pi.arguments(&briefing, &Session::new(), true, &Chosen::default());
+        assert!(
+            pi.contains(&"mcp__redpen__*,mcp__corkboard__*".to_string()),
+            "{pi:?}"
+        );
+        let (_, config) = AgentKind::Pi.project_mcp(&briefing, "Pi").unwrap();
+        assert!(config.contains("\"corkboard\""), "{config}");
     }
 
     /// Lines from a real Claude Code run, cut down to what's read: a tool, then a reply.

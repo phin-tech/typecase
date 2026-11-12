@@ -3,6 +3,26 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.25.0 — unreleased
+
+### Added
+
+- The person's own MCP servers, beside the app's: another app's, such as Corkboard's, or a service's. Their tools are
+  the agent's too. `Briefing::with_servers` gives them to an agent: Claude Code has them in its `--mcp-config` and
+  `--allowedTools`, Pi and Pi in Go in the project file and `--tools`, an ACP agent in its session, and is allowed
+  their tools when it asks. `Server` takes an environment (`Server::env`), as for an API key.
+- `AgentSetup::servers` reads them as the app keeps them, as each agent starts, and `AgentPanel::servers_changed`
+  starts the agents running again at their next message, going on with their sessions, so they're given the new ones.
+- `AgentSettingsSetup::servers` adds an MCP servers item to the Agent settings: each kept, with a button to take it
+  away, and Paste from Clipboard, which takes their JSON as it's written for Claude Desktop or Cursor
+  (`{"mcpServers": {…}}`), the servers without it around them, and adds them in place of any of the same names. It
+  says `AgentSettingsEvent::ChoseServers` for the app to keep. `typecase_agent::servers_from_json` and
+  `servers_to_json` read and write that JSON.
+
+### Changed
+
+- **Breaking:** `AgentSettingsEvent` has `ChoseServers`, so an app that matches it whole adds the case.
+
 ## 0.24.0 — 2026-11-12
 
 ### Added

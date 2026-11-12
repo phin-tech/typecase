@@ -54,10 +54,10 @@ enum Asked {
 pub struct Acp {
     /// Where the agent works: ACP asks for it absolute.
     cwd: String,
-    /// The app's MCP server.
-    server: McpServer,
-    /// Its name, so its tools can be allowed.
-    server_name: String,
+    /// The app's MCP server, and the person's own beside it.
+    servers: Vec<McpServer>,
+    /// Their names, so their tools can be allowed.
+    server_names: Vec<String>,
     /// What to tell the agent about the app: as its system prompt if it takes one, or else before the first message
     /// of a new session; none for one that's been given it on its command line.
     briefing: Option<String>,
@@ -104,20 +104,28 @@ impl Acp {
         prompt_given: bool,
         chosen: Chosen,
     ) -> Acp {
-        let server = &briefing.server;
-        let env = server
-            .agent_variable
-            .iter()
-            .map(|variable| EnvVariable::new(variable.clone(), agent))
+        let servers = briefing
+            .all_servers()
+            .map(|server| {
+                let env = server
+                    .environment(agent)
+                    .into_iter()
+                    .map(|(name, value)| EnvVariable::new(name, value))
+                    .collect();
+                McpServer::Stdio(
+                    McpServerStdio::new(server.name.clone(), server.command.clone())
+                        .args(server.args.clone())
+                        .env(env),
+                )
+            })
             .collect();
         Acp {
             cwd: cwd.into(),
-            server: McpServer::Stdio(
-                McpServerStdio::new(server.name.clone(), server.command.clone())
-                    .args(server.args.clone())
-                    .env(env),
-            ),
-            server_name: server.name.clone(),
+            servers,
+            server_names: briefing
+                .all_servers()
+                .map(|server| server.name.clone())
+                .collect(),
             briefing: (!prompt_given && !briefing.prompt.is_empty())
                 .then(|| briefing.prompt.clone()),
             agent: agent.to_string(),
@@ -511,7 +519,13 @@ impl Acp {
     /// that are read, never what the tool's given, which the agent may have been talked into; and a tool that runs a
     /// command or changes files is never the app's, whatever it's called.
     fn is_the_apps(&self, tool: &Known) -> bool {
-        let server = self.server_name.as_str();
+        self.server_names
+            .iter()
+            .any(|server| Self::served_by(tool, server))
+    }
+
+    /// Whether `tool` is one of the MCP server `server`'s, by how the agents name them.
+    fn served_by(tool: &Known, server: &str) -> bool {
         // Codex says an MCP call's server and tool as its input, which a command's never has, and calls it `execute`.
         let input = tool.raw_input.as_ref();
         if input
@@ -583,7 +597,7 @@ impl Acp {
 
     fn begin(&mut self) -> String {
         let mut request =
-            NewSessionRequest::new(self.cwd.clone()).mcp_servers(vec![self.server.clone()]);
+            NewSessionRequest::new(self.cwd.clone()).mcp_servers(self.servers.clone());
         if self.takes_system_prompt
             && let Some(briefing) = &self.briefing
         {
@@ -594,7 +608,7 @@ impl Acp {
 
     /// `session/load`, if `load`, or else `session/resume`, for `session`, with the app's server again.
     fn go_on(&mut self, load: bool, session: &str) -> String {
-        let servers = vec![self.server.clone()];
+        let servers = self.servers.clone();
         if load {
             let request =
                 LoadSessionRequest::new(session.to_string(), self.cwd.clone()).mcp_servers(servers);
@@ -943,15 +957,12 @@ for line in sys.stdin:
     use crate::{Briefing, Heard, Server};
 
     fn briefing() -> Briefing {
-        Briefing {
-            prompt: "Be brief.".into(),
-            server: Server {
-                name: "redpen".into(),
-                command: "/bin/redpen".into(),
-                args: vec!["mcp".into()],
-                agent_variable: Some("REDPEN_AGENT".into()),
-            },
-        }
+        Briefing::new(
+            "Be brief.",
+            Server::new("redpen", "/bin/redpen")
+                .args(["mcp"])
+                .agent_variable("REDPEN_AGENT"),
+        )
     }
 
     fn sent(line: &str) -> Value {
@@ -1184,6 +1195,35 @@ for line in sys.stdin:
         assert_eq!(
             acp.hear(r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"Internal error","data":{"details":"No model"}}}"#),
             [Heard::Failed("Internal error: No model".into())]
+        );
+    }
+
+    #[test]
+    fn an_acp_agent_is_given_the_persons_own_servers_and_may_use_their_tools() {
+        let briefing =
+            briefing().with_servers([Server::new("corkboard", "corkboard").args(["mcp"])]);
+        let mut acp = Acp::new("/tmp/work", &briefing, "x", None, true, Chosen::default());
+        let opening = acp.open();
+        let new = acp.hear(INITIALIZED);
+        let sent: Vec<Value> = std::iter::once(sent(&opening))
+            .chain(answers(&new))
+            .collect();
+        let session = sent
+            .iter()
+            .find(|line| line["method"] == "session/new")
+            .expect("a session asked for");
+        let names: Vec<&str> = session["params"]["mcpServers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|server| server["name"].as_str())
+            .collect();
+        assert_eq!(names, ["redpen", "corkboard"]);
+        let options = r#"[{"optionId":"a1","name":"Allow once","kind":"allow_once"},{"optionId":"r1","name":"Reject","kind":"reject_once"}]"#;
+        let ask = r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"mcp__corkboard__issues","kind":"other"},"options":OPTIONS}}"#.replace("OPTIONS", options);
+        assert_eq!(
+            answers(&acp.hear(&ask))[0]["result"]["outcome"]["optionId"],
+            "a1"
         );
     }
 

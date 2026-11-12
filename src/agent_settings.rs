@@ -9,11 +9,13 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingItem};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::*;
 use typecase_agent::{AcpChoice, AgentKind, Chosen, Setting, SettingKind, path, registry};
 
@@ -24,6 +26,7 @@ use crate::settings::Choice;
 pub type ReadAgent = Rc<dyn Fn(&App) -> AgentKind>;
 pub type ReadAcp = Rc<dyn Fn(&App) -> Option<AcpChoice>>;
 pub type ReadChosen = Rc<dyn Fn(&App, AgentKind) -> Chosen>;
+pub type ReadServers = Rc<dyn Fn(&App) -> Vec<typecase_agent::Server>>;
 
 /// How an app sets up its Agent settings.
 #[non_exhaustive]
@@ -37,6 +40,9 @@ pub struct AgentSettingsSetup {
     pub agent: ReadAgent,
     pub acp: ReadAcp,
     pub chosen: ReadChosen,
+    /// The person's own MCP servers, as the app keeps them, given to the agent beside the app's; none for an app
+    /// that offers none, whose Settings then have no item for them.
+    pub servers: Option<ReadServers>,
     /// Translates the part's words, given in English with `%{name}` where something goes.
     pub translate: Rc<dyn Fn(&str) -> String>,
 }
@@ -57,8 +63,19 @@ impl AgentSettingsSetup {
             agent: Rc::new(agent),
             acp: Rc::new(acp),
             chosen: Rc::new(chosen),
+            servers: None,
             translate: Rc::new(str::to_string),
         }
+    }
+
+    /// Offers the person's own MCP servers, read through `servers`, as an item of their own. What's chosen there is
+    /// said as [`AgentSettingsEvent::ChoseServers`].
+    pub fn servers(
+        mut self,
+        servers: impl Fn(&App) -> Vec<typecase_agent::Server> + 'static,
+    ) -> Self {
+        self.servers = Some(Rc::new(servers));
+        self
     }
 
     /// Translates the part's words with `translate`.
@@ -78,6 +95,9 @@ pub enum AgentSettingsEvent {
     ChoseAcp(AcpChoice),
     /// A model or effort for `agent`.
     Chose { agent: AgentKind, chosen: Chosen },
+    /// The person's own MCP servers, as they are now, for the app to keep and give the Agent panel; call
+    /// [`crate::agent::AgentPanel::servers_changed`] after.
+    ChoseServers(Vec<typecase_agent::Server>),
 }
 
 /// Where making a registry agent ready has got to.
@@ -106,6 +126,8 @@ pub struct AgentSettings {
     /// A command line of the person's own, and why the last one couldn't be kept.
     command: Entity<InputState>,
     refused: Option<String>,
+    /// What the last paste of MCP servers did, or why it couldn't, and whether it worked.
+    pasted: Option<(bool, String)>,
     _command: Subscription,
     _synced: Subscription,
     reading: Option<Task<()>>,
@@ -154,6 +176,7 @@ impl AgentSettings {
             pickers: None,
             command,
             refused: None,
+            pasted: None,
             _command: saving,
             _synced: synced,
             reading: None,
@@ -214,6 +237,121 @@ impl AgentSettings {
                 ))
                 .keywords(["model", "effort", "thinking", "reasoning"]),
         ]
+        .into_iter()
+        .chain(this.read(cx).setup.servers.is_some().then(|| {
+            SettingItem::new(say("MCP servers"), drawn(Self::servers_list))
+                .description(say(
+                    "Tools of your own beside the app's: another app's, such as Corkboard's, or a service's. Copy \
+                     their JSON, as it's written for Claude Desktop or Cursor, and paste it here.",
+                ))
+                .keywords(["mcp", "server", "servers", "tools", "json", "corkboard"])
+        }))
+        .collect()
+    }
+
+    /// The person's own MCP servers, each with a button to take it away, and a button to paste more.
+    fn servers_list(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let servers = self
+            .setup
+            .servers
+            .as_ref()
+            .map(|servers| servers(cx))
+            .unwrap_or_default();
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let mono = theme.mono_font_family.clone();
+        let rows: Vec<AnyElement> = servers
+            .iter()
+            .enumerate()
+            .map(|(index, server)| {
+                let line = std::iter::once(server.command.as_str())
+                    .chain(server.args.iter().map(String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let name = server.name.clone();
+                h_flex()
+                    .gap_2()
+                    .child(div().font_semibold().child(server.name.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_family(mono.clone())
+                            .text_color(muted)
+                            .child(line),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("mcp-remove-{index}")))
+                            .ghost()
+                            .xsmall()
+                            .icon(gpui_kit::assets::IconName::Close)
+                            .tooltip(self.say("Remove"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.remove_server(&name, window, cx);
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        v_flex()
+            .w(rems(20.))
+            .gap_1()
+            .children(rows)
+            .child(
+                h_flex().child(
+                    Button::new("mcp-paste")
+                        .small()
+                        .label(self.say("Paste from Clipboard"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.paste_servers(window, cx)),
+                        ),
+                ),
+            )
+            .children(self.pasted.clone().map(|(worked, said)| {
+                div()
+                    .text_sm()
+                    .text_color(if worked { muted } else { danger })
+                    .child(said)
+            }))
+            .into_any_element()
+    }
+
+    /// Adds the MCP servers the clipboard's JSON declares, each in place of one of the same name.
+    fn paste_servers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.setup.servers.clone() else {
+            return;
+        };
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        match typecase_agent::servers_from_json(&text, None) {
+            Ok(pasted) => {
+                let names: Vec<String> = pasted.iter().map(|server| server.name.clone()).collect();
+                let mut servers = read(cx);
+                servers.retain(|kept| !names.contains(&kept.name));
+                servers.extend(pasted);
+                let said = (self.setup.translate)("Added %{names}.")
+                    .replace("%{names}", &names.join(", "));
+                self.pasted = Some((true, said));
+                self.chose(vec![AgentSettingsEvent::ChoseServers(servers)], window, cx);
+            }
+            Err(why) => self.pasted = Some((false, why)),
+        }
+        cx.notify();
+    }
+
+    fn remove_server(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.setup.servers.clone() else {
+            return;
+        };
+        let mut servers = read(cx);
+        servers.retain(|kept| kept.name != name);
+        self.pasted = None;
+        self.chose(vec![AgentSettingsEvent::ChoseServers(servers)], window, cx);
+        cx.notify();
     }
 
     fn say(&self, english: &str) -> String {
@@ -552,8 +690,13 @@ mod tests {
     ) {
         cx.update(gpui_kit::init);
         let heard = Rc::new(RefCell::new(Vec::new()));
-        let nowhere =
-            std::env::temp_dir().join(format!("typecase-agent-settings-{}", std::process::id()));
+        // A folder for each test, since they run at once and each writes the registry it reads.
+        static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nowhere = std::env::temp_dir().join(format!(
+            "typecase-agent-settings-{}-{}",
+            std::process::id(),
+            OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(nowhere.join("acp")).unwrap();
         std::fs::write(nowhere.join("acp/registry.json"), r#"{"agents":[]}"#).unwrap();
         let (settings, cx) = cx.add_window_view(|window, cx| {
@@ -563,7 +706,9 @@ mod tests {
                 |_| AgentKind::Claude,
                 |_| None,
                 |_, _| Chosen::default(),
-            );
+            )
+            // One kept already, which a paste of the same name replaces.
+            .servers(|_| vec![typecase_agent::Server::new("corkboard", "/old/corkboard")]);
             AgentSettings::new(setup, window, cx)
         });
         let kept = heard.clone();
@@ -599,6 +744,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn pasted_mcp_servers_are_added_in_place_of_ones_of_the_same_name(cx: &mut TestAppContext) {
+        use typecase_agent::Server;
+        let (settings, heard, cx) = open(cx);
+        let paste = |text: &str, cx: &mut VisualTestContext| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_string()));
+            cx.update(|window, cx| {
+                settings.update(cx, |settings, cx| settings.paste_servers(window, cx));
+            });
+            cx.run_until_parked();
+        };
+        paste(
+            r#"{"mcpServers": {"corkboard": {"command": "corkboard", "args": ["mcp"]},
+                "linear": {"command": "npx", "args": ["@linear/mcp"]}}}"#,
+            cx,
+        );
+        assert_eq!(
+            heard.borrow().clone(),
+            vec![AgentSettingsEvent::ChoseServers(vec![
+                Server::new("corkboard", "corkboard").args(["mcp"]),
+                Server::new("linear", "npx").args(["@linear/mcp"]),
+            ])]
+        );
+        heard.borrow_mut().clear();
+        paste("not json", cx);
+        assert!(heard.borrow().is_empty(), "nothing chosen");
+        let said = settings.read_with(cx, |settings, _| settings.pasted.clone());
+        assert!(matches!(said, Some((false, why)) if why.contains("isn't JSON")));
+    }
+
+    #[gpui_kit::test]
     fn a_command_line_that_cant_run_says_why_and_chooses_nothing(cx: &mut TestAppContext) {
         let (settings, heard, cx) = open(cx);
         cx.update(|window, cx| {
@@ -620,13 +795,13 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn it_gives_the_app_four_settings_and_pickers_for_what_the_agent_offers(
+    fn it_gives_the_app_five_settings_with_mcp_servers_offered_and_pickers_for_what_the_agent_offers(
         cx: &mut TestAppContext,
     ) {
         let (settings, _, cx) = open(cx);
         cx.run_until_parked();
         let count = cx.update(|_, cx| AgentSettings::items(&settings, cx).len());
-        assert_eq!(count, 4);
+        assert_eq!(count, 5);
         settings.read_with(cx, |settings, _| {
             assert!(matches!(settings.registry, Some(Ok(ref agents)) if agents.is_empty()));
             let (_, pickers) = settings
