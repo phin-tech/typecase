@@ -36,7 +36,7 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -2171,6 +2171,17 @@ impl Render for AgentPanel {
                         SharedString::from(format!("agent {topic:?} {index}")),
                         text.clone(),
                     )
+                    // Code sits close in its block, a panel's width being narrow, and without the language's
+                    // label, whose room in the corner left a blank line above the code.
+                    .style(
+                        TextViewStyle::default().code_block(
+                            StyleRefinement::default()
+                                .px(rems(0.75))
+                                .pt(rems(0.5))
+                                .pb(rems(0.5)),
+                        ),
+                    )
+                    .code_block_actions(|_, _, _| div())
                     .line_height(reading)
                     .selectable(true)
                     .on_link_click({
