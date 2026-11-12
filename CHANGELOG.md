@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.26.1 — 2026-11-12
+
+### Added
+
+- `typecase::apps_settings::AppsSettings` lists the other apps installed on this Mac as a `SettingGroup` for an Apps
+  page of the app's own Settings: each app found, what it offers, and a switch for whether the agent may use its tools.
+  Apps move to it from `AgentSettingsSetup::apps`, by not calling that any more, and give the group a page.
+
 ## 0.26.0 — 2026-11-12
 
 ### Added
