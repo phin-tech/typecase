@@ -1967,6 +1967,7 @@ impl Render for AgentPanel {
             });
             div()
                 .group(group.clone())
+                .debug_selector(move || format!("agent-said-{index}"))
                 .relative()
                 .child(message)
                 .child(
@@ -2202,7 +2203,9 @@ impl Render for AgentPanel {
         let latest = (!self.at_bottom()).then(|| {
             div()
                 .absolute()
-                .bottom_2()
+                .bottom_full()
+                .mb_2()
+                .left_0()
                 .w_full()
                 .flex()
                 .justify_center()
@@ -2439,14 +2442,13 @@ impl Render for AgentPanel {
             .flex_none()
             // Floating, it's over the app's view: a click or scroll on it is the panel's, not that view's under it.
             .occlude()
+            // Docked too it has a background of its own and keeps to its bounds, so in a narrow window, where the
+            // app's view runs on under it, that view doesn't show through.
+            .bg(theme.background)
+            .overflow_hidden()
             .border_color(theme.border)
             .map(|panel| match (floating, side) {
-                (true, _) => panel
-                    .bg(theme.background)
-                    .border_1()
-                    .rounded_lg()
-                    .shadow_lg()
-                    .overflow_hidden(),
+                (true, _) => panel.border_1().rounded_lg().shadow_lg(),
                 (false, Side::Right) => panel.border_l_1(),
                 (false, Side::Left) => panel.border_r_1(),
             })
@@ -2527,36 +2529,30 @@ impl Render for AgentPanel {
                 panel.child(h_flex().px_2().pb_1().gap_1().children(menus))
             })
             .child(
-                div()
-                    .relative()
+                v_flex()
+                    .id("agent-said")
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        v_flex()
-                            .id("agent-said")
-                            .flex_1()
-                            .min_h_0()
-                            .px_4()
-                            .pb_3()
-                            .gap_4()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            // Drawn again as it's scrolled, so the button back to the end comes and goes.
-                            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                            .children(empty)
-                            .children(said)
-                            .children(working)
-                            .children(waiting),
-                    )
-                    .children(latest),
+                    .px_4()
+                    .pb_3()
+                    .gap_4()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    // Drawn again as it's scrolled, so the button back to the end comes and goes.
+                    .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                    .children(empty)
+                    .children(said)
+                    .children(working)
+                    .children(waiting),
             )
             .child(
+                // The button back to the latest floats just above the input, over the end of the conversation.
                 div()
+                    .relative()
                     .p_2()
                     .border_t_1()
                     .border_color(theme.border)
+                    .children(latest)
                     .when(slash_open, |input| input.key_context(SLASH))
                     .when(!slash_open && input_empty, |input| {
                         input.key_context(RECALL)
@@ -3018,6 +3014,38 @@ mod tests {
             assert_eq!(panel.input.read(cx).value().as_ref(), "Second");
             assert!(panel.threads[&panel.looking_at].waiting.is_empty());
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_can_be_selected_and_copied(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point, px};
+        let (panel, _, cx) = claude_panel(cx);
+        panel.update(cx, |panel, cx| {
+            let topic = panel.looking_at.clone();
+            panel.thread(&topic).said = vec![
+                Said::You("Look".into()),
+                Said::Agent("The pool moves onto tokio.".into()),
+            ];
+            // Still answering, so the spinner draws the panel again each frame meanwhile.
+            panel.thread(&topic).busy = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let said = cx.debug_bounds("agent-said-1").expect("the answer");
+        let (from, to) = (
+            point(said.left() + px(2.), said.center().y),
+            point(said.right() - px(2.), said.center().y),
+        );
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert!(
+            copied.as_deref().is_some_and(|text| text.contains("pool")),
+            "copied {copied:?}"
+        );
     }
 
     #[gpui_kit::test]
