@@ -408,8 +408,23 @@ pub enum AgentEvent {
 enum Said {
     You(String),
     Agent(String),
-    Tool { name: String, input: String },
+    /// Its thinking before it answers, folded away. It isn't kept in the conversation's file.
+    Thought(String),
+    Tool {
+        id: String,
+        name: String,
+        input: String,
+        state: ToolState,
+    },
     Failed(String),
+}
+
+/// Where a tool call has got to, as its agent says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolState {
+    Running,
+    Done,
+    Failed,
 }
 
 /// An agent's process, while it runs. Dropping it ends the agent.
@@ -450,6 +465,9 @@ struct Thread {
     running: Option<Running>,
     /// Waiting for the agent to finish answering.
     busy: bool,
+    /// How much of its agent's context the conversation fills, and how much it holds, in tokens, as last said.
+    context: Option<u64>,
+    window: Option<u64>,
     /// Messages sent while it was answering, each said in turn once it's done, and shown apart until then, so an
     /// answer coming in isn't split by them. Each is numbered by `queued`, which keys its element and takes it back.
     waiting: VecDeque<(u64, String)>,
@@ -1005,7 +1023,7 @@ impl AgentPanel {
             let thread = self.thread(&topic);
             let before = thread.said.len().saturating_sub(1);
             if !kind.resumes() && before > 0 {
-                let earlier: Vec<Entry> = thread.said[..before].iter().map(entry).collect();
+                let earlier: Vec<Entry> = thread.said[..before].iter().filter_map(entry).collect();
                 message = format!(
                     "Earlier in this conversation, which you don't remember:\n\n{}\n\nNow: {message}",
                     transcript::recap(&earlier, RECAP)
@@ -1206,7 +1224,10 @@ impl AgentPanel {
         if end <= thread.saved {
             return;
         }
-        let entries: Vec<Entry> = thread.said[thread.saved..end].iter().map(entry).collect();
+        let entries: Vec<Entry> = thread.said[thread.saved..end]
+            .iter()
+            .filter_map(entry)
+            .collect();
         thread.saved = end;
         if let Some(file) = file
             && let Err(error) = transcript::append(&file, &entries)
@@ -1486,7 +1507,35 @@ impl AgentPanel {
                     Some(Said::Agent(reply)) => reply.push_str(&text),
                     _ => thread.said.push(Said::Agent(text)),
                 },
-                Heard::Tool { name, input } => thread.said.push(Said::Tool { name, input }),
+                Heard::Thought(text) => match thread.said.last_mut() {
+                    Some(Said::Thought(thought)) => thought.push_str(&text),
+                    _ => thread.said.push(Said::Thought(text)),
+                },
+                Heard::Tool { id, name, input } => thread.said.push(Said::Tool {
+                    id,
+                    name,
+                    input,
+                    state: ToolState::Running,
+                }),
+                Heard::ToolEnded { id, failed } => {
+                    let call = thread.said.iter_mut().rev().find_map(|said| match said {
+                        Said::Tool {
+                            id: called, state, ..
+                        } if *called == id => Some(state),
+                        _ => None,
+                    });
+                    if let Some(state) = call {
+                        *state = if failed {
+                            ToolState::Failed
+                        } else {
+                            ToolState::Done
+                        };
+                    }
+                }
+                Heard::Usage { used, size } => {
+                    thread.context = used.or(thread.context);
+                    thread.window = size.or(thread.window);
+                }
                 Heard::Done => thread.busy = false,
                 Heard::Failed(why) => {
                     thread.busy = false;
@@ -1740,16 +1789,35 @@ impl Render for AgentPanel {
             .map(|thread| thread.said.as_slice())
             .unwrap_or_default();
         // Selectable, as everything in the conversation is, so a tool's input can be copied.
-        let tool_line = |index: usize, name: &str, input: &str| {
+        let tool_line = |index: usize, name: &str, input: &str, state: ToolState| {
             let line = if input.is_empty() {
-                format!("› {name}")
+                name.to_string()
             } else {
-                format!("› {name} {input}")
+                format!("{name} {input}")
             };
-            div()
+            // Where the call has got to: running while the agent's still answering, then done or failed.
+            let mark = match state {
+                ToolState::Running if busy => Spinner::new()
+                    .xsmall()
+                    .color(theme.muted_foreground)
+                    .into_any_element(),
+                ToolState::Failed => Icon::new(IconName::Close)
+                    .xsmall()
+                    .text_color(theme.danger)
+                    .into_any_element(),
+                ToolState::Done => Icon::new(IconName::Check)
+                    .xsmall()
+                    .text_color(theme.muted_foreground)
+                    .into_any_element(),
+                ToolState::Running => div().child("›").into_any_element(),
+            };
+            h_flex()
+                .items_start()
+                .gap_1p5()
                 .text_sm()
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.muted_foreground)
+                .child(div().flex_none().mt_0p5().child(mark))
                 .child(
                     TextView::markdown(
                         SharedString::from(format!("tool {topic:?} {index}")),
@@ -1775,6 +1843,24 @@ impl Render for AgentPanel {
                     _ => "",
                 };
                 let summary = wording.say("%{count} tool calls", &[("count", &run.to_string())]);
+                let failed = tools
+                    .iter()
+                    .filter(|said| {
+                        matches!(
+                            said,
+                            Said::Tool {
+                                state: ToolState::Failed,
+                                ..
+                            }
+                        )
+                    })
+                    .count();
+                let failed = (failed > 0).then(|| {
+                    div()
+                        .flex_none()
+                        .text_color(theme.danger)
+                        .child(wording.say("%{count} failed", &[("count", &failed.to_string())]))
+                });
                 let key = (topic.clone(), first);
                 let header = h_flex()
                     .id(SharedString::from(format!("agent-tools {topic:?} {first}")))
@@ -1793,6 +1879,7 @@ impl Render for AgentPanel {
                         .xsmall(),
                     )
                     .child(summary)
+                    .children(failed)
                     .when(!open, |header| {
                         header.child(
                             div()
@@ -1815,9 +1902,9 @@ impl Render for AgentPanel {
                         .when(open, |run| {
                             run.children(tools.iter().enumerate().filter_map(
                                 |(at, said)| match said {
-                                    Said::Tool { name, input } => {
-                                        Some(tool_line(first + at, name, input).pl_4())
-                                    }
+                                    Said::Tool {
+                                        name, input, state, ..
+                                    } => Some(tool_line(first + at, name, input, *state).pl_4()),
                                     _ => None,
                                 },
                             ))
@@ -1830,7 +1917,67 @@ impl Render for AgentPanel {
             let item = &said_list[index];
             // A conversation is only ever added to, so a message's index is its number in it, and keys its element.
             said.push(match item {
-                Said::Tool { name, input } => tool_line(index, name, input).into_any_element(),
+                Said::Tool {
+                    name, input, state, ..
+                } => tool_line(index, name, input, *state).into_any_element(),
+                Said::Thought(text) => {
+                    // Folded to a line, which a click opens, as a run of tools is.
+                    let key = (topic.clone(), index);
+                    let open = self.tools_open.contains(&key);
+                    let thinking = busy && index + 1 == said_list.len();
+                    let label = if thinking {
+                        wording.say("Thinking…", &[])
+                    } else {
+                        wording.say("Thought", &[])
+                    };
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .id(SharedString::from(format!(
+                                    "agent-thought {topic:?} {index}"
+                                )))
+                                .debug_selector(move || format!("agent-thought-{index}"))
+                                .gap_1()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .cursor_pointer()
+                                .hover(|style| style.text_color(theme.foreground))
+                                .child(
+                                    Icon::new(if open {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .xsmall(),
+                                )
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !this.tools_open.remove(&key) {
+                                        this.tools_open.insert(key.clone());
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .when(open, |thought| {
+                            thought.child(
+                                div()
+                                    .pl_4()
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground)
+                                    .child(
+                                        TextView::markdown(
+                                            SharedString::from(format!(
+                                                "thought {topic:?} {index}"
+                                            )),
+                                            text.clone(),
+                                        )
+                                        .selectable(true),
+                                    ),
+                            )
+                        })
+                        .into_any_element()
+                }
                 Said::You(text) => h_flex()
                     .justify_end()
                     .child(
@@ -1882,11 +2029,63 @@ impl Render for AgentPanel {
             });
             index += 1;
         }
+        // How full the agent's context is: a share and a bar where it says how much it holds, or the tokens alone.
+        let context = thread.and_then(|thread| {
+            let used = thread.context?;
+            let tokens = if used >= 1000 {
+                format!("{}k", used / 1000)
+            } else {
+                used.to_string()
+            };
+            Some(match thread.window.filter(|window| *window > 0) {
+                Some(window) => {
+                    let share = (used as f32 / window as f32).min(1.);
+                    let color = if share >= 0.8 {
+                        theme.danger
+                    } else {
+                        theme.muted_foreground
+                    };
+                    h_flex()
+                        .id("agent-context")
+                        .flex_none()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(color)
+                        .child(
+                            div()
+                                .w(rems(2.5))
+                                .h(rems(0.3))
+                                .rounded_full()
+                                .bg(theme.border)
+                                .child(div().h_full().w(relative(share)).rounded_full().bg(color)),
+                        )
+                        .child(format!("{}%", (share * 100.).round()))
+                        .tooltip({
+                            let said = wording.say(
+                                "%{tokens} of %{window} tokens of context used",
+                                &[
+                                    ("tokens", &tokens),
+                                    ("window", &format!("{}k", window / 1000)),
+                                ],
+                            );
+                            move |window, cx| Tooltip::new(said.clone()).build(window, cx)
+                        })
+                        .into_any_element()
+                }
+                None => div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(wording.say("%{tokens} tokens", &[("tokens", &tokens)]))
+                    .into_any_element(),
+            })
+        });
         // While it answers, a line at the foot of the conversation, where the answer comes in, says what it's doing.
         let working = busy.then(|| {
             let doing = match said_list.last() {
                 Some(Said::Tool { name, .. }) => wording.say("Using %{tool}…", &[("tool", name)]),
                 Some(Said::Agent(_)) => wording.say("Writing…", &[]),
+                Some(Said::Thought(_)) => wording.say("Thinking…", &[]),
                 _ => wording.say("Thinking…", &[]),
             };
             h_flex()
@@ -2082,6 +2281,7 @@ impl Render for AgentPanel {
                                     ),
                             ),
                     )
+                    .children(context)
                     .when(busy, |header| header.child(answering))
                     .when(!busy && answering_elsewhere > 0, |header| {
                         header.child(elsewhere)
@@ -2178,8 +2378,10 @@ fn load(file: Option<PathBuf>) -> Thread {
             Entry::You(text) => Some(Said::You(text.clone())),
             Entry::Agent(text) => Some(Said::Agent(text.clone())),
             Entry::Tool { name, input } => Some(Said::Tool {
+                id: String::new(),
                 name: name.clone(),
                 input: input.clone(),
+                state: ToolState::Done,
             }),
             Entry::Failed(why) => Some(Said::Failed(why.clone())),
         })
@@ -2193,17 +2395,18 @@ fn load(file: Option<PathBuf>) -> Thread {
     }
 }
 
-/// How `said` is kept.
-fn entry(said: &Said) -> Entry {
-    match said {
+/// How `said` is kept, if it is: its thinking isn't.
+fn entry(said: &Said) -> Option<Entry> {
+    Some(match said {
         Said::You(text) => Entry::You(text.clone()),
         Said::Agent(text) => Entry::Agent(text.clone()),
-        Said::Tool { name, input } => Entry::Tool {
+        Said::Thought(_) => return None,
+        Said::Tool { name, input, .. } => Entry::Tool {
             name: name.clone(),
             input: input.clone(),
         },
         Said::Failed(why) => Entry::Failed(why.clone()),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -2247,8 +2450,10 @@ mod tests {
         let said = [
             Said::You("What changed?".into()),
             Said::Tool {
+                id: String::new(),
                 name: "diff".into(),
                 input: String::new(),
+                state: super::ToolState::Done,
             },
             Said::Agent("The pool.".into()),
         ];
@@ -2260,7 +2465,7 @@ mod tests {
             }],
         )
         .unwrap();
-        transcript::append(&file, &said.iter().map(entry).collect::<Vec<_>>()).unwrap();
+        transcript::append(&file, &said.iter().filter_map(entry).collect::<Vec<_>>()).unwrap();
         let thread = load(Some(file));
         assert_eq!(thread.said, said);
         assert_eq!(thread.saved, 3);
@@ -2479,6 +2684,32 @@ mod tests {
         assert_eq!(super::literally("a_b `c`"), "a\\_b \\`c\\`");
     }
 
+    #[test]
+    fn the_agents_thinking_is_shown_but_not_kept() {
+        assert_eq!(entry(&Said::Thought("Hmm.".into())), None);
+        assert!(entry(&Said::Agent("Done.".into())).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn the_agents_thinking_is_one_line_that_a_click_opens(cx: &mut gpui_kit::TestAppContext) {
+        let (panel, _, cx) = claude_panel(cx);
+        panel.update(cx, |panel, cx| {
+            let topic = panel.looking_at.clone();
+            panel.thread(&topic).said = vec![
+                Said::You("Look".into()),
+                Said::Thought("First the diff, then the tests.".into()),
+                Said::Agent("Done.".into()),
+            ];
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let line = cx.debug_bounds("agent-thought-1").expect("its line");
+        cx.simulate_click(line.center(), gpui_kit::Modifiers::default());
+        assert!(panel.read_with(cx, |panel, _| {
+            panel.tools_open.contains(&(panel.looking_at.clone(), 1))
+        }));
+    }
+
     #[gpui_kit::test]
     fn a_run_of_tool_calls_is_one_line_that_a_click_opens_and_closes(
         cx: &mut gpui_kit::TestAppContext,
@@ -2486,8 +2717,10 @@ mod tests {
         use super::Said;
         let (panel, _, cx) = claude_panel(cx);
         let tool = |name: &str| Said::Tool {
+            id: String::new(),
             name: name.into(),
             input: String::new(),
+            state: super::ToolState::Done,
         };
         panel.update(cx, |panel, cx| {
             let topic = panel.looking_at.clone();

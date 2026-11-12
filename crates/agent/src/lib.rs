@@ -492,8 +492,21 @@ impl Talk {
 pub enum Heard {
     /// More of its reply.
     Text(String),
-    /// It's using a tool: which, and with what.
-    Tool { name: String, input: String },
+    /// More of its thinking, as it thinks before answering.
+    Thought(String),
+    /// It's using a tool: the call's id, which tool, and with what.
+    Tool {
+        id: String,
+        name: String,
+        input: String,
+    },
+    /// The tool call `id` has finished, or failed.
+    ToolEnded { id: String, failed: bool },
+    /// How much of its context the conversation fills, in tokens, and how much it holds, as far as either is known.
+    Usage {
+        used: Option<u64>,
+        size: Option<u64>,
+    },
     /// It's finished answering, and waits for the next message.
     Done,
     /// It couldn't answer.
@@ -550,23 +563,75 @@ fn hear_claude(line: &Value) -> Vec<Heard> {
                     .map(|text| Heard::Text(text.to_string()))
                     .into_iter()
                     .collect(),
+                (Some("content_block_delta"), Some("thinking_delta")) => {
+                    text(&event["delta"]["thinking"])
+                        .map(|text| Heard::Thought(text.to_string()))
+                        .into_iter()
+                        .collect()
+                }
                 _ => vec![],
             }
         }
-        Some("assistant") => line["message"]["content"]
+        Some("assistant") => {
+            let message = &line["message"];
+            let mut heard: Vec<Heard> = message["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|block| block["type"] == "tool_use")
+                .map(|block| tool(&block["id"], &block["name"], &block["input"]))
+                .collect();
+            // What the model was given, read and written so far, which is what the conversation fills.
+            let usage = &message["usage"];
+            let used: u64 = [
+                "input_tokens",
+                "cache_creation_input_tokens",
+                "cache_read_input_tokens",
+                "output_tokens",
+            ]
+            .iter()
+            .filter_map(|key| usage[key].as_u64())
+            .sum();
+            if used > 0 {
+                heard.push(Heard::Usage {
+                    used: Some(used),
+                    size: None,
+                });
+            }
+            heard
+        }
+        // Each tool's result comes back to it as a message of the user's.
+        Some("user") => line["message"]["content"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|block| block["type"] == "tool_use")
-            .map(|block| tool(&block["name"], &block["input"]))
+            .filter(|block| block["type"] == "tool_result")
+            .filter_map(|block| {
+                Some(Heard::ToolEnded {
+                    id: block["tool_use_id"].as_str()?.to_string(),
+                    failed: block["is_error"] == true,
+                })
+            })
             .collect(),
         Some("result") => {
+            let mut heard = vec![];
+            // The context window is said only at the end, by model.
+            let size = line["modelUsage"]
+                .as_object()
+                .into_iter()
+                .flat_map(|models| models.values())
+                .filter_map(|model| model["contextWindow"].as_u64())
+                .max();
+            if size.is_some() {
+                heard.push(Heard::Usage { used: None, size });
+            }
             if line["is_error"] == true {
                 let why = text(&line["result"]).unwrap_or("The agent stopped with an error.");
-                vec![Heard::Failed(why.to_string())]
+                heard.push(Heard::Failed(why.to_string()));
             } else {
-                vec![Heard::Done]
+                heard.push(Heard::Done);
             }
+            heard
         }
         _ => vec![],
     }
@@ -581,10 +646,35 @@ fn hear_pi(line: &Value) -> Vec<Heard> {
                     .map(|text| Heard::Text(text.to_string()))
                     .into_iter()
                     .collect(),
+                Some("thinking_delta") => text(&event["delta"])
+                    .map(|text| Heard::Thought(text.to_string()))
+                    .into_iter()
+                    .collect(),
                 _ => vec![],
             }
         }
-        Some("tool_execution_start") => vec![tool(&line["toolName"], &line["args"])],
+        Some("tool_execution_start") => {
+            vec![tool(&line["toolCallId"], &line["toolName"], &line["args"])]
+        }
+        Some("tool_execution_end") => line["toolCallId"]
+            .as_str()
+            .map(|id| Heard::ToolEnded {
+                id: id.to_string(),
+                failed: line["isError"] == true,
+            })
+            .into_iter()
+            .collect(),
+        // A reply that's finished says what it took, which is what the conversation fills.
+        Some("message_end")
+            if line["message"]["role"] == "assistant"
+                && line["message"]["stopReason"] != "error"
+                && line["message"]["usage"]["totalTokens"].as_u64().is_some() =>
+        {
+            vec![Heard::Usage {
+                used: line["message"]["usage"]["totalTokens"].as_u64(),
+                size: None,
+            }]
+        }
         // A reply that failed, as one the provider refused, says why when it ends, and the run settles after.
         Some("message_end")
             if line["message"]["role"] == "assistant"
@@ -633,8 +723,8 @@ fn tool_name(server: &str) -> String {
 }
 
 /// A tool's use, said briefly: a shell command as it was typed, an MCP tool by its own name, without its server's,
-/// and its input.
-fn tool(name: &Value, input: &Value) -> Heard {
+/// and its input, with the call's id.
+fn tool(id: &Value, name: &Value, input: &Value) -> Heard {
     let name = name.as_str().unwrap_or("tool");
     let name = name
         .strip_prefix("mcp__")
@@ -647,6 +737,7 @@ fn tool(name: &Value, input: &Value) -> Heard {
         None => input.to_string(),
     };
     Heard::Tool {
+        id: id.as_str().unwrap_or_default().to_string(),
         name: name.to_string(),
         input,
     }
@@ -735,22 +826,26 @@ mod tests {
 {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"command\": \"redpen"}}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"redpen show a/b#1","description":"Show it"}}]}}
 {"type":"user","message":{"content":[{"tool_use_id":"t1","type":"tool_result","content":"hi","is_error":false}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"mcp__redpen__pull_request","input":{"pull":"a/b#1"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"mcp__redpen__pull_request","input":{"pull":"a/b#1"}}],"usage":{"input_tokens":3,"cache_creation_input_tokens":500,"cache_read_input_tokens":12000,"output_tokens":40}}}
+{"type":"user","message":{"content":[{"tool_use_id":"t2","type":"tool_result","content":"no such pull request","is_error":true}]}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Read it."}}}
 {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"It "}}}
 {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"adds tests."}}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"It adds tests."}]}}
 {"type":"rate_limit_event"}
-{"type":"result","subtype":"success","is_error":false,"result":"It adds tests.","session_id":"cbec8e43"}"#;
+{"type":"result","subtype":"success","is_error":false,"result":"It adds tests.","session_id":"cbec8e43","modelUsage":{"claude-opus":{"inputTokens":3,"contextWindow":200000}}}"#;
 
     /// Lines from Pi's RPC documentation, cut down the same way.
     const PI: &str = r#"{"id":"1","type":"response","command":"prompt","success":true}
 {"type":"agent_start"}
 {"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","contentIndex":1,"id":"c1","toolName":"bash"}}
 {"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"redpen diff a/b#1"}}
-{"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","result":{}}
+{"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","result":{},"isError":false}
+{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"Read it."}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"It "}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"adds tests."}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"It adds tests."}}
+{"type":"message_end","message":{"role":"assistant","stopReason":"stop","usage":{"input":10,"output":5,"cacheRead":900,"cacheWrite":0,"totalTokens":915}}}
 {"type":"agent_end","messages":[],"willRetry":false}
 {"type":"agent_settled"}"#;
 
@@ -760,15 +855,34 @@ mod tests {
             heard(AgentKind::Claude, CLAUDE),
             vec![
                 Heard::Tool {
+                    id: "t1".into(),
                     name: "Bash".into(),
                     input: "redpen show a/b#1".into()
                 },
+                Heard::ToolEnded {
+                    id: "t1".into(),
+                    failed: false
+                },
                 Heard::Tool {
+                    id: "t2".into(),
                     name: "pull_request".into(),
                     input: r#"{"pull":"a/b#1"}"#.into()
                 },
+                Heard::Usage {
+                    used: Some(12543),
+                    size: None
+                },
+                Heard::ToolEnded {
+                    id: "t2".into(),
+                    failed: true
+                },
+                Heard::Thought("Read it.".into()),
                 Heard::Text("It ".into()),
                 Heard::Text("adds tests.".into()),
+                Heard::Usage {
+                    used: None,
+                    size: Some(200000)
+                },
                 Heard::Done,
             ]
         );
@@ -778,11 +892,21 @@ mod tests {
     fn pi_and_its_kin_are_heard_the_same_way() {
         let expected = vec![
             Heard::Tool {
+                id: "c1".into(),
                 name: "bash".into(),
                 input: "redpen diff a/b#1".into(),
             },
+            Heard::ToolEnded {
+                id: "c1".into(),
+                failed: false,
+            },
+            Heard::Thought("Read it.".into()),
             Heard::Text("It ".into()),
             Heard::Text("adds tests.".into()),
+            Heard::Usage {
+                used: Some(915),
+                size: None,
+            },
             Heard::Done,
         ];
         for kind in [AgentKind::Pi, AgentKind::Pig] {

@@ -207,6 +207,12 @@ impl Acp {
                         self.settings = settings::from_config_options(&update["configOptions"]);
                         return vec![Heard::Settings(self.settings.clone())];
                     }
+                    Some("usage_update") => {
+                        return vec![Heard::Usage {
+                            used: update["used"].as_u64(),
+                            size: update["size"].as_u64(),
+                        }];
+                    }
                     Some("current_mode_update") => {
                         let mode = update["currentModeId"].as_str().map(str::to_string);
                         for setting in &mut self.settings {
@@ -392,6 +398,12 @@ impl Acp {
                 ContentBlock::Text(text) if !text.text.is_empty() => vec![Heard::Text(text.text)],
                 _ => vec![],
             },
+            SessionUpdate::AgentThoughtChunk(chunk) => match chunk.content {
+                ContentBlock::Text(text) if !text.text.is_empty() => {
+                    vec![Heard::Thought(text.text)]
+                }
+                _ => vec![],
+            },
             SessionUpdate::ToolCall(call) => {
                 let id = call.tool_call_id.0.to_string();
                 // The same call said again is an update to it.
@@ -401,24 +413,27 @@ impl Acp {
                     if call.raw_input.is_some() {
                         known.raw_input = call.raw_input.clone();
                     }
-                    return say_when_ready(known);
+                    return say_when_ready(&id, known);
                 }
-                let known = self.tools.entry(id).or_insert(Known {
+                let known = self.tools.entry(id.clone()).or_insert(Known {
                     title: Some(call.title.clone()),
                     name: call.name.clone(),
                     kind: Some(call.kind),
                     raw_input: call.raw_input.clone(),
                     ..Known::default()
                 });
-                say_when_ready(known)
+                known.failed = call.status == ToolCallStatus::Failed;
+                known.finished = matches!(
+                    call.status,
+                    ToolCallStatus::Completed | ToolCallStatus::Failed
+                );
+                say_when_ready(&id, known)
             }
             SessionUpdate::ToolCallUpdate(update) => {
-                let known = self
-                    .tools
-                    .entry(update.tool_call_id.0.to_string())
-                    .or_default();
+                let id = update.tool_call_id.0.to_string();
+                let known = self.tools.entry(id.clone()).or_default();
                 known.learn(&update.fields);
-                say_when_ready(known)
+                say_when_ready(&id, known)
             }
             _ => vec![],
         }
@@ -455,6 +470,7 @@ impl Acp {
         if !known.said && known.kind != Some(ToolKind::Think) {
             known.said = true;
             heard.push(Heard::Tool {
+                id: call.tool_call_id.0.to_string(),
                 name: known.title.clone().unwrap_or_else(|| "tool".to_string()),
                 input: input(known.raw_input.as_ref()),
             });
@@ -633,6 +649,9 @@ struct Known {
     raw_input: Option<Value>,
     /// It's done, or failed, so nothing more is coming to say it by.
     finished: bool,
+    failed: bool,
+    /// Its end has been said.
+    ended: bool,
     /// It's been said. One that came with no input waits for it, since an agent such as Cursor names a call as its
     /// arguments arrive and says "MCP: tool" until they have.
     said: bool,
@@ -646,6 +665,7 @@ impl Known {
                 fields.status,
                 Some(ToolCallStatus::Completed | ToolCallStatus::Failed)
             );
+            self.failed |= fields.status == Some(ToolCallStatus::Failed);
         }
         if fields.title.is_some() {
             self.title = fields.title.clone();
@@ -664,16 +684,29 @@ impl Known {
 
 /// Says a tool call once it can be said well: as it comes if it has its input, or once an update gives it some or it
 /// finishes. The agent's own thinking, as Codex's Guardian Review of a call, isn't a tool it uses, and isn't said.
-fn say_when_ready(known: &mut Known) -> Vec<Heard> {
-    let has_input = !input(known.raw_input.as_ref()).is_empty();
-    if known.said || known.kind == Some(ToolKind::Think) || !(has_input || known.finished) {
+/// Its end is said once it's been said and has finished.
+fn say_when_ready(id: &str, known: &mut Known) -> Vec<Heard> {
+    if known.kind == Some(ToolKind::Think) {
         return vec![];
     }
-    known.said = true;
-    vec![Heard::Tool {
-        name: known.title.clone().unwrap_or_else(|| "tool".to_string()),
-        input: input(known.raw_input.as_ref()),
-    }]
+    let mut heard = vec![];
+    let has_input = !input(known.raw_input.as_ref()).is_empty();
+    if !known.said && (has_input || known.finished) {
+        known.said = true;
+        heard.push(Heard::Tool {
+            id: id.to_string(),
+            name: known.title.clone().unwrap_or_else(|| "tool".to_string()),
+            input: input(known.raw_input.as_ref()),
+        });
+    }
+    if known.said && known.finished && !known.ended {
+        known.ended = true;
+        heard.push(Heard::ToolEnded {
+            id: id.to_string(),
+            failed: known.failed,
+        });
+    }
+    heard
 }
 
 /// What a `session/update` says, read without a session: more of the reply, or a tool being used, by the title the
@@ -684,10 +717,26 @@ pub fn update(update: &Value) -> Vec<Heard> {
             ContentBlock::Text(text) if !text.text.is_empty() => vec![Heard::Text(text.text)],
             _ => vec![],
         },
+        Some(SessionUpdate::AgentThoughtChunk(chunk)) => match chunk.content {
+            ContentBlock::Text(text) if !text.text.is_empty() => vec![Heard::Thought(text.text)],
+            _ => vec![],
+        },
         Some(SessionUpdate::ToolCall(call)) => vec![Heard::Tool {
+            id: call.tool_call_id.0.to_string(),
             name: call.title,
             input: input(call.raw_input.as_ref()),
         }],
+        Some(SessionUpdate::ToolCallUpdate(update))
+            if matches!(
+                update.fields.status,
+                Some(ToolCallStatus::Completed | ToolCallStatus::Failed)
+            ) =>
+        {
+            vec![Heard::ToolEnded {
+                id: update.tool_call_id.0.to_string(),
+                failed: update.fields.status == Some(ToolCallStatus::Failed),
+            }]
+        }
         _ => vec![],
     }
 }
@@ -1077,12 +1126,22 @@ for line in sys.stdin:
             heard,
             [
                 Heard::Commands(vec![]),
+                Heard::Thought("Thinking".into()),
                 Heard::Tool {
+                    id: "c1".into(),
                     name: "Shouting requested word".into(),
                     input: r#"{"word":"hello"}"#.into()
                 },
+                Heard::ToolEnded {
+                    id: "c1".into(),
+                    failed: false
+                },
                 Heard::Text("HEL".into()),
                 Heard::Text("LO!".into()),
+                Heard::Usage {
+                    used: Some(8343),
+                    size: Some(272000)
+                },
                 Heard::Done,
             ]
         );
@@ -1319,18 +1378,36 @@ for line in sys.stdin:
         assert_eq!(
             acp.hear(named),
             [Heard::Tool {
+                id: "c1".into(),
                 name: "microfiche: read_note".into(),
                 input: r#"{"note":"plan.fiche"}"#.into()
             }]
         );
         let done = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}}}"#;
-        assert!(acp.hear(done).is_empty(), "said once");
+        assert_eq!(
+            acp.hear(done),
+            [Heard::ToolEnded {
+                id: "c1".into(),
+                failed: false
+            }],
+            "said once, then its end"
+        );
 
         // One that never gets any input is said as it ends.
         let bare = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c2","title":"Listing","kind":"read","status":"pending"}}}"#;
         assert!(acp.hear(bare).is_empty());
         let ended = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c2","status":"completed"}}}"#;
-        assert_eq!(acp.hear(ended).len(), 1);
+        assert_eq!(acp.hear(ended).len(), 2, "said, and ended");
+        let failed = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c3","title":"Run","kind":"execute","status":"in_progress","rawInput":{"command":"false"}}}}"#;
+        assert_eq!(acp.hear(failed).len(), 1);
+        let failing = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c3","status":"failed"}}}"#;
+        assert_eq!(
+            acp.hear(failing),
+            [Heard::ToolEnded {
+                id: "c3".into(),
+                failed: true
+            }]
+        );
     }
 
     #[test]
@@ -1344,6 +1421,7 @@ for line in sys.stdin:
         assert_eq!(
             heard[0],
             Heard::Tool {
+                id: "c2".into(),
                 name: "rm -rf build".into(),
                 input: "rm -rf build".into()
             }
