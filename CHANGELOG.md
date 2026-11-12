@@ -3,7 +3,7 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
-## 0.25.0 — unreleased
+## 0.25.0 — 2026-11-12
 
 ### Added
 

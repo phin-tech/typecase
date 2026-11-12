@@ -11,4 +11,4 @@ workspace = true
 
 [dependencies]
 # For the dates in a quick-add line.
-typecase-dates = { path = "../dates", version = "0.24.0" }
+typecase-dates = { path = "../dates", version = "0.25.0" }
