@@ -215,7 +215,7 @@ impl AgentSettings {
             SettingItem::new(say("Agent"), drawn(Self::agent_choice))
                 .description(say(
                     "Your own coding agent, signed in as you already are, so it's paid for as your own use of it \
-                     is. It's given only the app's own tools.",
+                     is. It's given only the app's own tools, and any MCP servers of yours below.",
                 ))
                 .keywords(["agent", "claude", "pi", "omp", "acp", "ai", "assistant"]),
             SettingItem::new(say("ACP agent"), drawn(Self::registry_choice))
@@ -295,8 +295,9 @@ impl AgentSettings {
                     .into_any_element()
             })
             .collect();
+        // Narrow enough for the column Settings gives a control, so each row's button to take it away shows.
         v_flex()
-            .w(rems(20.))
+            .w(rems(15.))
             .gap_1()
             .children(rows)
             .child(
