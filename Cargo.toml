@@ -12,7 +12,7 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.25.0"
+version = "0.26.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -24,12 +24,12 @@ dbg_macro = "warn"
 todo = "warn"
 
 [dependencies]
-typecase-leader = { path = "crates/leader", version = "0.25.0" }
-typecase-query = { path = "crates/query", version = "0.25.0" }
-typecase-dates = { path = "crates/dates", version = "0.25.0" }
-typecase-agent = { path = "crates/agent", version = "0.25.0" }
+typecase-leader = { path = "crates/leader", version = "0.26.0" }
+typecase-query = { path = "crates/query", version = "0.26.0" }
+typecase-dates = { path = "crates/dates", version = "0.26.0" }
+typecase-agent = { path = "crates/agent", version = "0.26.0" }
 # With the `driver` feature: the commands the driver answers.
-typecase-drive = { path = "crates/drive", version = "0.25.0", optional = true }
+typecase-drive = { path = "crates/drive", version = "0.26.0", optional = true }
 # For the Agent panel: its agent's output, read on a thread of its own, reaches the app through a channel.
 futures = "0.3"
 # The same pinned GPUI snapshot as the apps that use it; bump them together.

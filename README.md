@@ -533,7 +533,9 @@ panel.update(cx, |panel, cx| panel.agent_changed(cx));
 `AgentEvent::Resized` the width to keep, `AgentEvent::Chose` the model and effort, and `AgentEvent::Answered` a
 conversation finished in the background. MCP servers of the person's own, another app's or a service's, go beside the app's
 with `AgentSetup::servers`, which the Agent settings offer to paste in as JSON with `AgentSettingsSetup::servers`; call
-`servers_changed` once the app has kept a change. `stop`, `clear`, `send_in` and
+`servers_changed` once the app has kept a change. The apps on this Mac find each other's servers with
+`typecase_agent::discovery` (`announce` as the app starts, `found`, and `Decisions` kept in its settings), and ask with
+`typecase::found::ask` at launch, `AgentSetup::found` in the panel and `AgentSettingsSetup::apps` in Settings. `stop`, `clear`, `send_in` and
 `draft` are the panel's Commands and what the app does with it; the keys and menus are the app's. Running an agent with
 no UI is `typecase-agent`: `AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp`
 is the ACP client on its own), and `transcript` for the files.
@@ -830,17 +832,17 @@ typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
 ## Using it
 
 ```toml
-typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" }
+typecase = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" }
 # With the terminal, which needs Zig 0.17 to build: features = ["terminal"]; with the driver: features = ["driver"]
-typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" } # headless
-typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" } # headless
-typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" } # headless
-typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" } # headless
-typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" } # headless
-typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" } # macOS
-typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" } # headless
-typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" }
-typecase-drive = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.25.0" } # headless
+typecase-leader = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" } # headless
+typecase-query = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" } # headless
+typecase-dates = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" } # headless
+typecase-agent = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" } # headless
+typecase-list = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" } # headless
+typecase-keychain = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" } # macOS
+typecase-vim = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" } # headless
+typecase-modal-editor = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" }
+typecase-drive = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.26.0" } # headless
 ```
 
 Cargo needs `net.git-fetch-with-cli = true` (in `.cargo/config.toml`) to fetch it over SSH with your own key. Next to

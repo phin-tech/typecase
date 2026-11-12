@@ -3,6 +3,31 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.26.0 — 2026-11-12
+
+### Added
+
+- The apps on this Mac find each other (`typecase_agent::discovery`). Each announces its MCP server, command line and
+  the actions it offers others as it starts, with `discovery::announce`, in a folder they share
+  (`~/Library/Application Support/tech.phin/mcp`), and reads the others' with `discovery::found`, leaving out itself
+  and any deleted. What the person says about each is the app's to keep as `discovery::Decisions` in its settings
+  (`[apps]`): `Decisions::servers` are the allowed apps' servers, read from their announcements each time, so an app
+  that's moved or updated is still reached, and `Decisions::undecided` the ones not yet answered about.
+- `typecase::found::ask` asks about the apps found in a dialog, as an app starts: Allow or Never for each, and Not Now
+  for the rest, which are asked about again.
+- `AgentSetup::found` has the Agent panel ask about the first app not yet answered about, at its top: Allow, Not now
+  (not asked again while the app runs) or Never, said as `AgentEvent::Found`.
+- `AgentSettingsSetup::apps` adds Your other apps to the Agent settings, a switch for each app found, said as
+  `AgentSettingsEvent::ChoseApps`.
+- `Server::cli` names a server's program as a command line too: the Agent panel puts it on the agent's `PATH`, and
+  tells a Pi without MCP it's there. `discovery::Action` is something an app offers the others to do, run as its
+  command line with `{url}` and `{text}` put in its arguments.
+
+### Changed
+
+- **Breaking:** `AgentEvent` has `Found` and `AgentSettingsEvent` has `ChoseApps`, so an app that matches either whole
+  adds the case.
+
 ## 0.25.0 — 2026-11-12
 
 ### Added
