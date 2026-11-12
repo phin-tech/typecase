@@ -1,7 +1,7 @@
 # Typecase
 
 Parts for Phin Tech's Mac apps on [GPUI](https://gpui.rs) and [gpui-kit](https://gpui-kit.com), shared so each app
-needn't grow its own. It's pinned to the same gpui-kit as the apps (`=0.9.0`); bump them together.
+needn't grow its own. It's pinned to the same gpui-kit as the apps (`=0.9.1`); bump them together.
 
 ## Filter bar
 
@@ -498,6 +498,13 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   announces it takes (Codex's, OpenCode's). ↑ and ↓ move, Return or Tab choose, Escape closes it until what's typed
   changes. Choosing the app's says `AgentEvent::Slash(name)`, for the app to do; an agent's is written into the input,
   `/review `, for the rest of the message. The menu's keys are bound over the input's while it's open.
+- **While it answers**, a line at the foot of the conversation says what it's doing, beside a spinner. What's sent
+  meanwhile is queued under the conversation, to change (✎) or take back (×), and said in turn; the queue is kept
+  beside the conversation's file, so it's still there after a quit, with Send it now for the first. The agent's
+  thinking is a folded line, a run of tool calls one line with each call's progress, and the header shows how full
+  its context is. Your messages and its answers have Copy, and yours Send again, on hover; ↑ in an empty box brings
+  back what you last said; Latest goes back to the end. A conversation that finishes while another shows says
+  `AgentEvent::Answered(topic)`, for the app to say so, and is counted in the header until it's looked at.
 
 ```rust
 use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Place, Server, Side, Wording};
@@ -523,7 +530,8 @@ panel.update(cx, |panel, cx| panel.agent_changed(cx));
 ```
 
 `AgentEvent::Link` brings back links in an answer to the app's own things (links to the web open by themselves),
-`AgentEvent::Resized` the width to keep, and `AgentEvent::Chose` the model and effort. `stop`, `clear`, `send_in` and
+`AgentEvent::Resized` the width to keep, `AgentEvent::Chose` the model and effort, and `AgentEvent::Answered` a
+conversation finished in the background. `stop`, `clear`, `send_in` and
 `draft` are the panel's Commands and what the app does with it; the keys and menus are the app's. Running an agent with
 no UI is `typecase-agent`: `AgentKind`'s arguments, `Talk` to set up, say to and hear any of them (`typecase_agent::acp`
 is the ACP client on its own), and `transcript` for the files.

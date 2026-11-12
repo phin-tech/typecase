@@ -80,6 +80,44 @@ pub fn read(path: &Path) -> io::Result<Vec<Entry>> {
         .collect())
 }
 
+/// Where the messages queued in the conversation kept at `path` are kept, beside it: `owner/repo#12.queue.json`.
+/// Unlike the conversation, the queue changes as messages are said or taken back, so it's a file of its own,
+/// written whole.
+pub fn queue_file(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{stem}.queue.json"))
+}
+
+/// The messages queued in the conversation kept at `path`, in order; none if there's no queue or it can't be read.
+pub fn read_queue(path: &Path) -> Vec<String> {
+    fs::read_to_string(queue_file(path))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Keeps `queued` as the queue of the conversation kept at `path`, or removes it when there's nothing queued. It's
+/// written beside and then moved over the old one, so a crash midway never leaves half a queue.
+pub fn write_queue(path: &Path, queued: &[String]) -> io::Result<()> {
+    let file = queue_file(path);
+    if queued.is_empty() {
+        return match fs::remove_file(&file) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        };
+    }
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let text = serde_json::to_string(queued).map_err(io::Error::other)?;
+    let writing = file.with_extension("json.writing");
+    fs::write(&writing, text)?;
+    fs::rename(writing, file)
+}
+
 /// Adds `entries` to the end of `path`, making it and its folder if they're missing.
 pub fn append(path: &Path, entries: &[Entry]) -> io::Result<()> {
     if entries.is_empty() {
@@ -143,6 +181,22 @@ mod tests {
     use super::{Entry, append, file, put_aside, read, recap, session};
     use crate::AgentKind;
     use std::path::Path;
+
+    #[test]
+    fn a_queue_is_kept_beside_its_conversation_and_gone_once_empty() {
+        let folder = std::env::temp_dir().join(format!("typecase-queue-{}", std::process::id()));
+        let path = super::file(&folder, Some("acme/api#12"));
+        assert!(super::read_queue(&path).is_empty());
+        super::write_queue(&path, &["One".into(), "Two".into()]).unwrap();
+        assert_eq!(
+            super::queue_file(&path),
+            folder.join("acme/api#12.queue.json")
+        );
+        assert_eq!(super::read_queue(&path), ["One", "Two"]);
+        super::write_queue(&path, &[]).unwrap();
+        assert!(!super::queue_file(&path).exists());
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn each_topic_has_a_file_in_folders_by_its_slashes_and_none_reaches_outside() {

@@ -3,24 +3,38 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
-## 0.23.1 — unreleased
+## 0.24.0 — unreleased
 
 ### Added
 
 - The Agent panel queues what's sent while its agent answers: Return no longer waits for the answer to end. Each
-  queued message shows under the conversation, marked Waiting to send, with a button to take it back, and is said in
-  turn once the agent is done. Stop, or the agent ending, puts what was still waiting in the conversation, unanswered.
+  queued message shows under the conversation, marked Waiting to send, to change (back into the box) or take back,
+  and is said in turn once the agent is done. Stop, or the agent ending, puts what was still waiting in the
+  conversation, unanswered. The queue is kept beside the conversation's file (`transcript::queue_file`,
+  `read_queue`, `write_queue`), so it's there after a quit, with Send it now for the first.
 - While the agent answers, a line at the foot of the conversation says what it's doing (Thinking…, Using a tool…,
-  Writing…) beside a spinner, where the answer comes in, as well as in the header.
-- Two or more tool calls in a row are one line, `4 tool calls · the last`, that a click opens to show each and
-  closes again.
+  Writing…) beside a spinner, where the answer comes in.
+- The agent's thinking is heard (`Heard::Thought`) and shown as a folded line, Thinking… then Thought, that a click
+  opens. It isn't kept in the conversation's file.
+- Each tool call shows where it's got to: a spinner while it runs, a tick once done, a cross if it failed
+  (`Heard::ToolEnded`). Two or more in a row are one line, `4 tool calls · the last`, saying how many failed, that a
+  click opens and closes.
+- The header shows how full the agent's context is (`Heard::Usage`): a share and a bar where the agent says how much
+  it holds (Claude Code at the end of each answer, ACP agents as they go), red past four fifths, or the tokens alone.
+- Copy on your messages and the agent's answers, and Send again on yours, show on hover. ↑ in an empty box brings back
+  what you last said. A Latest button goes back to the end of a conversation scrolled up from it.
+- A conversation that finishes answering while another shows is counted in the header, "answered elsewhere", until
+  it's looked at, and says `AgentEvent::Answered(topic)` for the app to say so.
 
 ### Changed
 
+- **Breaking:** `Heard::Tool` has the call's `id`, and `Heard` has `Thought`, `ToolEnded` and `Usage`; `AgentEvent` has
+  `Answered`. An app that matches either whole adds the cases.
 - Everything in the conversation can be selected: what you said, the tool calls and the agent's failures, as its
   answers could be. What you said is shown as written, not read as Markdown.
-- New words for apps that translate the panel: Waiting to send, Don't send it, Thinking…, Using %{tool}…, Writing…,
-  ⌘. stops, %{count} tool calls.
+- New words for apps that translate the panel: Waiting to send, Change it, Don't send it, Send it now, Thinking…,
+  Thought, Using %{tool}…, Writing…, ⌘. stops, %{count} tool calls, %{count} failed, Copy, Send again, Latest,
+  %{tokens} tokens, %{tokens} of %{window} tokens of context used, %{count} answered elsewhere.
 
 ## 0.23.0 — 2026-11-11
 

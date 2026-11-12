@@ -407,6 +407,9 @@ pub enum AgentEvent {
     SlidOut,
     /// One of the app's commands was chosen from the `/` menu, by its [`SlashCommand::name`], for the app to do.
     Slash(String),
+    /// The agent finished answering in the conversation about this topic, or about nothing in particular, while
+    /// another was showing, for the app to say so.
+    Answered(Option<String>),
 }
 
 /// What's been said in a conversation, in order. A conversation is only added to, never edited or trimmed: the
@@ -479,6 +482,8 @@ struct Thread {
     /// answer coming in isn't split by them. Each is numbered by `queued`, which keys its element and takes it back.
     waiting: VecDeque<(u64, String)>,
     queued: u64,
+    /// It finished answering while another conversation showed, and hasn't been looked at since.
+    unseen: bool,
     /// The agent's session for this conversation, and which agent it's with.
     session: Option<(AgentKind, Session)>,
     /// Lines the agent wrote on stderr lately, to say why it stopped if it does.
@@ -726,8 +731,8 @@ impl AgentPanel {
         } else {
             self.app_topic.clone()
         };
-        // Read now, so what was said before shows.
-        self.thread(&topic);
+        // Read now, so what was said before shows, and it's been seen.
+        self.thread(&topic).unseen = false;
         if self.looking_at != topic {
             self.looking_at = topic;
             self.scroll.scroll_to_bottom();
@@ -996,6 +1001,7 @@ impl AgentPanel {
             thread.queued += 1;
             let number = thread.queued;
             thread.waiting.push_back((number, message));
+            self.save_queue(&topic);
             return;
         }
         thread.said.push(Said::You(message.clone()));
@@ -1213,6 +1219,41 @@ impl AgentPanel {
         Some(transcript::file(folder, topic.as_deref()))
     }
 
+    /// Keeps `topic`'s queue beside its conversation, so what was waiting is still there after a quit.
+    fn save_queue(&mut self, topic: &Topic) {
+        let Some(file) = self.file(topic) else {
+            return;
+        };
+        let queued: Vec<String> = self.threads.get(topic).map_or_else(Vec::new, |thread| {
+            thread
+                .waiting
+                .iter()
+                .map(|(_, text)| text.clone())
+                .collect()
+        });
+        // A folder that can't be written is said once, by the conversation's own saving, so it isn't again here.
+        let _ = transcript::write_queue(&file, &queued);
+    }
+
+    /// Says the first message queued in the conversation showing now, as when a queue kept from before is waiting
+    /// on an agent that isn't answering.
+    fn send_waiting(&mut self, cx: &mut Context<Self>) {
+        let topic = self.looking_at.clone();
+        let thread = self.thread(&topic);
+        if thread.busy {
+            return;
+        }
+        let Some((_, message)) = thread.waiting.pop_front() else {
+            return;
+        };
+        thread.said.push(Said::You(message.clone()));
+        self.deliver(topic.clone(), message, cx);
+        self.save(&topic);
+        self.save_queue(&topic);
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
     /// Adds to `topic`'s file what's been said since it was last saved, except an answer still arriving. If it can't
     /// be written, the conversation says so once.
     fn save(&mut self, topic: &Topic) {
@@ -1289,6 +1330,7 @@ impl AgentPanel {
         thread.busy = false;
         thread.unqueue_all();
         self.save(&topic);
+        self.save_queue(&topic);
         cx.notify();
     }
 
@@ -1297,6 +1339,7 @@ impl AgentPanel {
         let topic = self.looking_at.clone();
         let thread = self.thread(&topic);
         thread.waiting.retain(|(queued, _)| *queued != number);
+        self.save_queue(&topic);
         cx.notify();
     }
 
@@ -1312,6 +1355,7 @@ impl AgentPanel {
             return;
         };
         let (_, text) = thread.waiting.remove(at).expect("just found");
+        self.save_queue(&topic);
         let typed = self.input.read(cx).value().trim().to_string();
         let text = if typed.is_empty() {
             text
@@ -1343,6 +1387,7 @@ impl AgentPanel {
         self.threads.remove(&self.looking_at);
         if let Some(file) = self.file(&self.looking_at) {
             let _ = transcript::put_aside(&file, SystemTime::now());
+            let _ = transcript::write_queue(&file, &[]);
         }
         // Read again, it's empty, rather than read when it's next drawn.
         self.threads
@@ -1530,6 +1575,7 @@ impl AgentPanel {
         // Followed down only if it was at the bottom before this arrived: someone scrolled up to read is left there.
         let following = self.at_bottom();
         let file = self.file(topic);
+        let mut finished = false;
         let Some(thread) = self.threads.get_mut(topic) else {
             return;
         };
@@ -1580,9 +1626,13 @@ impl AgentPanel {
                     thread.context = used.or(thread.context);
                     thread.window = size.or(thread.window);
                 }
-                Heard::Done => thread.busy = false,
+                Heard::Done => {
+                    thread.busy = false;
+                    finished = true;
+                }
                 Heard::Failed(why) => {
                     thread.busy = false;
+                    finished = true;
                     thread.said.push(Said::Failed(why));
                 }
                 Heard::Answer(line) => {
@@ -1621,11 +1671,23 @@ impl AgentPanel {
             }
         }
         let next = (!thread.busy).then(|| thread.waiting.pop_front()).flatten();
+        // Finished with nothing more to say while another conversation shows: it's marked, and the app told.
+        let answered = finished && next.is_none() && !showing;
+        if answered {
+            thread.unseen = true;
+        }
+        let queue_moved = next.is_some();
         if let Some((_, message)) = next {
             thread.said.push(Said::You(message.clone()));
             self.deliver(topic.clone(), message, cx);
         }
         self.save(topic);
+        if queue_moved {
+            self.save_queue(topic);
+        }
+        if answered {
+            cx.emit(AgentEvent::Answered(topic.clone()));
+        }
         if showing && following {
             self.scroll.scroll_to_bottom();
         }
@@ -1661,6 +1723,7 @@ impl AgentPanel {
         thread.busy = false;
         thread.unqueue_all();
         self.save(topic);
+        self.save_queue(topic);
         cx.notify();
     }
 
@@ -1825,6 +1888,11 @@ impl Render for AgentPanel {
         let topic = self.looking_at.clone();
         let thread = self.threads.get(&topic);
         let busy = thread.is_some_and(|thread| thread.busy);
+        let answered_elsewhere = self
+            .threads
+            .iter()
+            .filter(|(other, thread)| **other != topic && thread.unseen)
+            .count();
         let answering_elsewhere = self
             .threads
             .iter()
@@ -2225,6 +2293,9 @@ impl Render for AgentPanel {
         let waiting_label = wording.say("Waiting to send", &[]);
         let take_back = wording.say("Don't send it", &[]);
         let change_it = wording.say("Change it", &[]);
+        let send_now = wording.say("Send it now", &[]);
+        let first_waiting =
+            thread.and_then(|thread| thread.waiting.front().map(|(number, _)| *number));
         let waiting: Vec<AnyElement> = thread
             .map(|thread| thread.waiting.iter().cloned().collect::<Vec<_>>())
             .unwrap_or_default()
@@ -2253,6 +2324,20 @@ impl Render for AgentPanel {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(waiting_label.clone())
+                            .when(!busy && first_waiting == Some(number), |row| {
+                                let panel = panel.clone();
+                                row.child(
+                                    Button::new("agent-send-waiting")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Send)
+                                        .tooltip(send_now.clone())
+                                        .on_click(move |_, _, cx| {
+                                            let _ = panel
+                                                .update(cx, |panel, cx| panel.send_waiting(cx));
+                                        }),
+                                )
+                            })
                             .child({
                                 let panel = panel.clone();
                                 Button::new(SharedString::from(format!(
@@ -2424,6 +2509,18 @@ impl Render for AgentPanel {
                     .when(busy, |header| header.child(answering))
                     .when(!busy && answering_elsewhere > 0, |header| {
                         header.child(elsewhere)
+                    })
+                    .when(answered_elsewhere > 0, |header| {
+                        header.child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(theme.accent_foreground)
+                                .child(wording.say(
+                                    "%{count} answered elsewhere",
+                                    &[("count", &answered_elsewhere.to_string())],
+                                )),
+                        )
                     }),
             )
             .when(!menus.is_empty(), |panel| {
@@ -2539,11 +2636,14 @@ fn load(file: Option<PathBuf>) -> Thread {
             Entry::Failed(why) => Some(Said::Failed(why.clone())),
         })
         .collect();
+    let waiting: VecDeque<(u64, String)> = (1..).zip(transcript::read_queue(&file)).collect();
     Thread {
         saved: said.len(),
         said,
         // Begun, so it's resumed, not started again.
         session: transcript::session(&entries).map(|(agent, id)| (agent, Session::begun(id))),
+        queued: waiting.len() as u64,
+        waiting,
         ..Thread::default()
     }
 }
@@ -2835,6 +2935,27 @@ mod tests {
         assert_eq!(super::literally("*not* bold"), "\\*not\\* bold");
         assert_eq!(super::literally("one\ntwo"), "one  \ntwo");
         assert_eq!(super::literally("a_b `c`"), "a\\_b \\`c\\`");
+    }
+
+    #[test]
+    fn what_was_queued_is_still_waiting_after_a_quit() {
+        let folder =
+            std::env::temp_dir().join(format!("typecase-panel-queue-{}", std::process::id()));
+        let file = transcript::file(&folder, Some("acme/api#3"));
+        transcript::write_queue(&file, &["Then the tests".into(), "And the docs".into()]).unwrap();
+        let thread = load(Some(file));
+        let waiting: Vec<&str> = thread
+            .waiting
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect();
+        assert_eq!(waiting, ["Then the tests", "And the docs"]);
+        assert_eq!(
+            thread.queued, 2,
+            "a message queued next is numbered after them"
+        );
+        assert!(!thread.busy, "and nothing's said until it's asked for");
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
