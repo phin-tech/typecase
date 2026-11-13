@@ -6,8 +6,8 @@ apps read, so a change to how a part is used changes it too.
 
 ## Done
 
-The change is done when `just check` passes (formatting, clippy and every test, with the `serde` and `terminal`
-features; `terminal` needs Zig 0.17). Name in your report anything you did not run.
+The change is done when `just check` passes (formatting, clippy and every test, with the `serde`, `driver`,
+`rich-answers` and `terminal` features; `terminal` needs Zig 0.17). Name in your report anything you did not run.
 
 A change an app has to follow goes in `CHANGELOG.md` under the next version, saying what the app changes. Breaking
 changes wait for a minor version, every crate in the workspace sharing it.
@@ -76,6 +76,6 @@ keys and clicks. A bug that can be reproduced gets a failing test first.
 ## Gotchas
 
 - `use gpui_kit::*` in a test module shadows `#[test]`. Import names from `super`, or name them.
-- The GPUI version is pinned with gpui-kit (`=0.9.0`), and its source is under `~/.cargo/registry/src/*/gpui-pre-*`;
+- The GPUI version is pinned with gpui-kit (`=0.9.1`), and its source is under `~/.cargo/registry/src/*/gpui-pre-*`;
   read it there, since gpui-kit.com only sketches the API.
 - `vendor/gpui-base` is patched; `vendor/README.md` says why, and `just check-vendor` tests the patch.

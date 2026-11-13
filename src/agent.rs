@@ -561,7 +561,14 @@ struct Thread {
     pending: Vec<(String, String)>,
     /// The commands its ACP agent takes, as it last said, for the `/` menu.
     commands: Vec<AgentCommand>,
+    /// Tasks in its answers ticked or unticked since its agent was last spoken to, for the next message to tell it:
+    /// each as the answer's index, where its box is, whether it's ticked now, and the task.
+    ticks: Vec<Tick>,
 }
+
+/// A task ticked or unticked in an answer: the answer's index in the conversation, where its box is, whether it's
+/// ticked now, and the task.
+type Tick = (usize, usize, bool, String);
 
 /// A conversation's topic, as the app names it, or none for nothing in particular.
 type Topic = Option<String>;
@@ -1082,6 +1089,55 @@ impl AgentPanel {
         self.save(&topic);
     }
 
+    /// Ticks or unticks the task whose box is at byte `at` of the answer at `index` in `topic`'s conversation, keeps
+    /// that in the conversation's file, and notes it for the agent to hear with the next message. Ticking it back
+    /// leaves nothing to tell.
+    fn tick(
+        &mut self,
+        topic: &Topic,
+        index: usize,
+        at: usize,
+        item: std::ops::Range<usize>,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let file = self.file(topic);
+        let thread = self.thread(topic);
+        let Some(Said::Agent(text)) = thread.said.get_mut(index) else {
+            return;
+        };
+        if !transcript::tick(text, at, checked) {
+            return;
+        }
+        let task = task(text, item);
+        // Answers are kept in order, so which answer this is names it in the file, where thinking isn't kept.
+        let answer = thread.said[..index]
+            .iter()
+            .filter(|said| matches!(said, Said::Agent(_)))
+            .count();
+        match thread
+            .ticks
+            .iter()
+            .position(|tick| (tick.0, tick.1) == (index, at))
+        {
+            Some(again) => {
+                thread.ticks.remove(again);
+            }
+            None => thread.ticks.push((index, at, checked, task)),
+        }
+        if let Some(file) = file {
+            let _ = transcript::append(
+                &file,
+                &[Entry::Ticked {
+                    answer,
+                    at,
+                    checked,
+                }],
+            );
+        }
+        cx.notify();
+    }
+
     /// Writes `message` to `topic`'s agent, starting it if it isn't running, or if another agent's been chosen since.
     fn deliver(&mut self, topic: Topic, message: String, cx: &mut Context<Self>) {
         let kind = (self.setup.agent)(cx);
@@ -1117,6 +1173,9 @@ impl AgentPanel {
                 );
             }
         }
+        // What was ticked in its answers since, so it knows where the person has got to.
+        let ticks = std::mem::take(&mut self.thread(&topic).ticks);
+        let message = with_ticks(&message, &ticks);
         let stopped = self.setup.wording.say("The agent stopped listening", &[]);
         let thread = self.thread(&topic);
         let lines = match &mut thread.running {
@@ -1527,7 +1586,7 @@ impl AgentPanel {
         })?;
         // ACP asks for where the agent works as an absolute path.
         let cwd = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-        let mut briefing = self.setup.briefing.clone();
+        let mut briefing = briefed(&self.setup.briefing);
         if let Some(servers) = &self.setup.servers {
             briefing = briefing.with_servers(servers(cx));
         }
@@ -2280,10 +2339,10 @@ impl Render for AgentPanel {
                     index,
                     text,
                     false,
-                    TextView::markdown(
+                    rich(TextView::markdown(
                         SharedString::from(format!("agent {topic:?} {index}")),
                         text.clone(),
-                    )
+                    ))
                     // Code sits close in its block, a panel's width being narrow, and without the language's
                     // label, whose room in the corner left a blank line above the code.
                     .style(
@@ -2297,6 +2356,22 @@ impl Render for AgentPanel {
                     .code_block_actions(|_, _, _| div())
                     .line_height(reading)
                     .selectable(true)
+                    // A task's box can be ticked, which the agent hears with the next message.
+                    .on_task_toggle({
+                        let (panel, topic) = (panel.clone(), topic.clone());
+                        move |event, _, cx| {
+                            let _ = panel.update(cx, |panel, cx| {
+                                panel.tick(
+                                    &topic,
+                                    index,
+                                    event.marker_range().start,
+                                    event.item_range(),
+                                    event.checked(),
+                                    cx,
+                                )
+                            });
+                        }
+                    })
                     .on_link_click({
                         let panel = panel.clone();
                         move |url, _, _, cx| {
@@ -2808,12 +2883,13 @@ fn load(file: Option<PathBuf>) -> Thread {
         return Thread::default();
     };
     let entries = transcript::read(&file).unwrap_or_default();
+    let mut answers = transcript::answers(&entries).into_iter();
     let said: Vec<Said> = entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Session { .. } => None,
             Entry::You(text) => Some(Said::You(text.clone())),
-            Entry::Agent(text) => Some(Said::Agent(text.clone())),
+            // As ticked since.
+            Entry::Agent(text) => Some(Said::Agent(answers.next().unwrap_or_else(|| text.clone()))),
             Entry::Tool { name, input } => Some(Said::Tool {
                 id: String::new(),
                 name: name.clone(),
@@ -2821,6 +2897,9 @@ fn load(file: Option<PathBuf>) -> Thread {
                 state: ToolState::Done,
             }),
             Entry::Failed(why) => Some(Said::Failed(why.clone())),
+            // The session's read below, ticks are in `answers` already, and a kind of line from a later Typecase
+            // is skipped.
+            _ => None,
         })
         .collect();
     let waiting: VecDeque<(u64, String)> = (1..).zip(transcript::read_queue(&file)).collect();
@@ -2833,6 +2912,88 @@ fn load(file: Option<PathBuf>) -> Thread {
         waiting,
         ..Thread::default()
     }
+}
+
+/// What the panel shows of an answer, told to every agent after what the app says, since it's the panel, not the app,
+/// that decides it.
+const SHOWN: &str = "Your answers are shown as Markdown in a narrow panel beside the app. Tables, code blocks, \
+    footnotes and images show as they do on GitHub; keep tables and lines of code narrow, as the panel is. The person \
+    can tick the boxes of a task list (`- [ ]`), and their next message says what they ticked, so give steps they'll \
+    work through as one.";
+
+/// What the panel does with math and diagrams, with the `rich-answers` feature.
+#[cfg(feature = "rich-answers")]
+const DRAWN: &str = "Math is typeset: `$…$` in a line, `$$…$$` on lines of its own. A code block in `mermaid` is \
+    shown as its diagram.";
+
+/// What the panel does with math and diagrams, without the `rich-answers` feature.
+#[cfg(not(feature = "rich-answers"))]
+const DRAWN: &str = "Math and diagrams show as they're written, not typeset or drawn, so put a formula in words or \
+    plain text, and draw a diagram in text in a code block, rather than in `$…$` or Mermaid.";
+
+/// `briefing` with what the panel shows after what the app says.
+fn briefed(briefing: &Briefing) -> Briefing {
+    let mut briefed = briefing.clone();
+    let shown = format!("{SHOWN} {DRAWN}");
+    briefed.prompt = if briefing.prompt.is_empty() {
+        shown
+    } else {
+        format!("{}\n\n{shown}", briefing.prompt)
+    };
+    briefed
+}
+
+/// `view` drawing math and Mermaid diagrams, with the `rich-answers` feature.
+#[cfg(feature = "rich-answers")]
+fn rich(view: TextView) -> TextView {
+    view.markdown_extensions(crate::rich::extensions())
+}
+
+/// `view` as it is: without the `rich-answers` feature, math and diagrams show as they were written.
+#[cfg(not(feature = "rich-answers"))]
+fn rich(view: TextView) -> TextView {
+    view
+}
+
+/// The task a list item says, on one line, without its dash and box: `- [x] Write tests` says `Write tests`.
+fn task(text: &str, item: std::ops::Range<usize>) -> String {
+    let line = text
+        .get(item)
+        .unwrap_or_default()
+        .lines()
+        .next()
+        .unwrap_or_default();
+    line.find(']')
+        .map_or(line, |close| &line[close + 1..])
+        .trim()
+        .to_string()
+}
+
+/// `message`, after what was ticked and unticked in the agent's answers since it last heard from the person, if
+/// anything was.
+fn with_ticks(message: &str, ticks: &[Tick]) -> String {
+    let tasks = |checked: bool| {
+        ticks
+            .iter()
+            .filter(|tick| tick.2 == checked)
+            .map(|tick| format!("\"{}\"", tick.3))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let done: Vec<String> = [(true, "ticked"), (false, "unticked")]
+        .into_iter()
+        .filter_map(|(checked, did)| {
+            let tasks = tasks(checked);
+            (!tasks.is_empty()).then(|| format!("{did} {tasks}"))
+        })
+        .collect();
+    if done.is_empty() {
+        return message.to_string();
+    }
+    format!(
+        "(Since you last heard from me, I've {} in your answers' task lists.)\n\n{message}",
+        done.join(" and ")
+    )
 }
 
 /// How `said` is kept, if it is: its thinking isn't.
@@ -2853,6 +3014,49 @@ fn entry(said: &Said) -> Option<Entry> {
 mod tests {
     use super::{Reaches, Said, entry, fill, for_the_web, load, reaches};
     use typecase_agent::{AgentKind, transcript};
+
+    #[test]
+    fn every_agent_is_told_what_the_panel_shows_after_what_the_app_says() {
+        let app =
+            super::Briefing::new("You're in Red Pen.", super::Server::new("redpen", "redpen"));
+        let briefed = super::briefed(&app);
+        assert!(
+            briefed
+                .prompt
+                .starts_with("You're in Red Pen.\n\nYour answers are shown as Markdown")
+        );
+        assert!(briefed.prompt.contains("tick the boxes"));
+        assert_eq!(briefed.server, app.server);
+        let quiet = super::Briefing::new("", super::Server::new("app", "app"));
+        assert!(super::briefed(&quiet).prompt.starts_with("Your answers"));
+    }
+
+    #[test]
+    fn a_ticked_task_is_named_without_its_dash_or_box() {
+        let text = "Steps:\n\n- [x] Write the tests\n  more about them\n- [ ] Ship";
+        let item = text.find("- [x]").unwrap()..text.find("- [ ] Ship").unwrap();
+        assert_eq!(super::task(text, item), "Write the tests");
+        assert_eq!(
+            super::task(text, 0..1000),
+            "",
+            "a range past the end names nothing"
+        );
+    }
+
+    #[test]
+    fn the_agent_hears_what_was_ticked_and_unticked_before_the_message() {
+        assert_eq!(super::with_ticks("Next?", &[]), "Next?");
+        let ticks = [
+            (3, 2, true, "Write the tests".to_string()),
+            (3, 20, false, "Ship".to_string()),
+            (5, 2, true, "Tag it".to_string()),
+        ];
+        assert_eq!(
+            super::with_ticks("Next?", &ticks),
+            "(Since you last heard from me, I've ticked \"Write the tests\", \"Tag it\" and unticked \"Ship\" in \
+             your answers' task lists.)\n\nNext?"
+        );
+    }
 
     #[test]
     fn each_agent_is_said_to_reach_the_tools_as_it_does() {
@@ -3224,6 +3428,93 @@ mod tests {
         }
         drop(panel);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[gpui_kit::test]
+    fn a_click_ticks_a_task_in_an_answer_and_ticking_it_back_leaves_nothing_to_tell(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{Modifiers, point, px};
+        let (panel, _, cx) = claude_panel(cx);
+        panel.update(cx, |panel, cx| {
+            let topic = panel.looking_at.clone();
+            panel.thread(&topic).said = vec![
+                Said::You("Plan?".into()),
+                Said::Thought("Two steps.".into()),
+                Said::Agent("- [ ] Write the tests\n- [ ] Ship".into()),
+            ];
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let answer = cx.debug_bounds("agent-said-2").expect("the answer");
+        // Each box is at the start of its line.
+        let first = point(answer.left() + px(6.), answer.top() + px(8.));
+        let second = point(first.x, first.y + answer.size.height / 2.);
+        let state = |cx: &mut gpui_kit::VisualTestContext| {
+            panel.read_with(cx, |panel, _| {
+                let thread = &panel.threads[&panel.looking_at];
+                let Said::Agent(text) = &thread.said[2] else {
+                    unreachable!()
+                };
+                let ticks: Vec<(bool, String)> = thread
+                    .ticks
+                    .iter()
+                    .map(|tick| (tick.2, tick.3.clone()))
+                    .collect();
+                (text.clone(), ticks)
+            })
+        };
+        for at in [first, second] {
+            cx.simulate_click(at, Modifiers::default());
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            state(cx),
+            (
+                "- [x] Write the tests\n- [x] Ship".to_string(),
+                vec![(true, "Write the tests".into()), (true, "Ship".into())]
+            )
+        );
+        cx.simulate_click(first, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            state(cx),
+            (
+                "- [ ] Write the tests\n- [x] Ship".to_string(),
+                vec![(true, "Ship".into())]
+            ),
+            "ticked and unticked again is as it was"
+        );
+    }
+
+    #[test]
+    fn an_answer_is_read_back_as_it_was_ticked() {
+        let folder =
+            std::env::temp_dir().join(format!("typecase-panel-ticks-{}", std::process::id()));
+        let file = transcript::file(&folder, Some("plan"));
+        transcript::append(
+            &file,
+            &[
+                transcript::Entry::You("Plan?".into()),
+                transcript::Entry::Agent("- [ ] Write the tests".into()),
+                transcript::Entry::Ticked {
+                    answer: 0,
+                    at: 2,
+                    checked: true,
+                },
+            ],
+        )
+        .unwrap();
+        let thread = load(Some(file));
+        assert_eq!(
+            thread.said,
+            [
+                Said::You("Plan?".into()),
+                Said::Agent("- [x] Write the tests".into())
+            ]
+        );
+        assert_eq!(thread.saved, 2, "the tick isn't a message to keep again");
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

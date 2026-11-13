@@ -61,6 +61,8 @@ pub mod pan;
 pub mod quick_add;
 pub mod relative_time;
 pub mod repeat_prompt;
+#[cfg(feature = "rich-answers")]
+mod rich;
 pub mod saved_searches;
 pub mod setting_picker;
 pub mod settings;

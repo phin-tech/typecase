@@ -511,6 +511,15 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   its context is. Your messages and its answers have Copy, and yours Send again, on hover; ↑ in an empty box brings
   back what you last said; Latest goes back to the end. A conversation that finishes while another shows says
   `AgentEvent::Answered(topic)`, for the app to say so, and is counted in the header until it's looked at.
+- **Answers' task lists can be ticked.** A tick is kept in the conversation's file, as a line of its own
+  (`transcript::Entry::Ticked`), and the agent hears what was ticked and unticked with the next message. Every agent
+  is told, after the app's briefing, that answers are Markdown in a narrow panel, and what it does with math and
+  diagrams.
+- **Math and diagrams**, with the `rich-answers` feature: `$…$` is typeset in a line, `$$…$$` as display math, and a
+  code block in `mermaid` drawn as its diagram, in the theme's colours and made smaller to fit the panel (KaTeX and
+  Mermaid in Rust, from `typecase-rich`; KaTeX's fonts add about 0.5 MB). One that can't be drawn shows as it was
+  written. Without the feature they show as written, and the agent is asked to say them in words or plain text.
+  `cargo run --example rich_answers --features driver,rich-answers` shows one, for the driver to take a frame of.
 
 ```rust
 use typecase::agent::{AgentEvent, AgentPanel, AgentSetup, Briefing, Place, Server, Side, Wording};

@@ -3,7 +3,7 @@
 `gpui-cn-terminal` is gpui-cn 0.8.0's terminal on libghostty-vt, moved onto gpui-kit 0.9, for Typecase's `terminal`
 feature. [Its README](gpui-cn-terminal/README.md) says what changed.
 
-`gpui-base` is the crates.io 0.9.0 release with a patch for Phin Tech's apps. Every change is marked `TYPECASE:`,
+`gpui-base` is the crates.io 0.9.1 release with a patch for Phin Tech's apps. Every change is marked `TYPECASE:`,
 so `grep -rn TYPECASE: vendor` lists the whole patch. When bumping gpui-kit, re-vendor the matching release, reapply
 those changes, and tag Typecase.
 

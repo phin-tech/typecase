@@ -15,9 +15,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::AgentKind;
 
-/// One line of a conversation's file.
+/// One line of a conversation's file. A version of Typecase that doesn't know a kind of line skips it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Entry {
     /// The agent's session from here on: a conversation that changes agent starts a new one.
     Session {
@@ -31,6 +32,48 @@ pub enum Entry {
         input: String,
     },
     Failed(String),
+    /// A task in one of the agent's answers ticked or unticked: the `answer`th answer, counting from 0, its `[ ]`
+    /// at byte `at`. Lines are only added, so a tick is kept as one, not by writing the answer again.
+    Ticked {
+        answer: usize,
+        at: usize,
+        checked: bool,
+    },
+}
+
+/// Sets the task's box at byte `at` of `text`, `[ ]` or `[x]`, to `checked`. False, with `text` left as it was, if
+/// there's no box there.
+pub fn tick(text: &mut String, at: usize, checked: bool) -> bool {
+    match text.get(at..at + 3) {
+        Some("[ ]" | "[x]" | "[X]") => {
+            text.replace_range(at..at + 3, if checked { "[x]" } else { "[ ]" });
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The agent's answers in `entries`, in order, with the ticks made in them since.
+pub fn answers(entries: &[Entry]) -> Vec<String> {
+    let mut answers: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Agent(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    for entry in entries {
+        if let Entry::Ticked {
+            answer,
+            at,
+            checked,
+        } = entry
+            && let Some(text) = answers.get_mut(*answer)
+        {
+            tick(text, *at, *checked);
+        }
+    }
+    answers
 }
 
 /// The file in `folder` for the conversation about `topic`, or about nothing in particular. A topic with slashes,
@@ -250,6 +293,58 @@ mod tests {
         put_aside(&path, then).unwrap();
         assert_eq!(read(&path).unwrap(), []);
         assert!(path.with_file_name("api#12 1793955600.jsonl").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_tick_sets_a_tasks_box_and_leaves_other_text_alone() {
+        let mut text = "- [ ] Write tests\n- [x] Ship".to_string();
+        assert!(super::tick(&mut text, 2, true));
+        assert!(super::tick(&mut text, 20, false));
+        assert_eq!(text, "- [x] Write tests\n- [ ] Ship");
+        assert!(
+            !super::tick(&mut text, 0, true),
+            "there's no box at the list's dash"
+        );
+        assert!(
+            !super::tick(&mut text, 100, true),
+            "past the end is left alone"
+        );
+        assert_eq!(text, "- [x] Write tests\n- [ ] Ship");
+    }
+
+    #[test]
+    fn answers_are_read_back_with_their_ticks_and_a_tick_is_kept_as_a_line() {
+        let folder = std::env::temp_dir().join(format!("typecase-ticks-{}", std::process::id()));
+        let path = file(&folder, Some("plan"));
+        let entries = [
+            Entry::You("What's left?".into()),
+            Entry::Agent("Done.".into()),
+            Entry::Agent("- [ ] One\n- [ ] Two".into()),
+            Entry::Ticked {
+                answer: 1,
+                at: 12,
+                checked: true,
+            },
+            // A tick of an answer that isn't there, or where there's no box, changes nothing.
+            Entry::Ticked {
+                answer: 5,
+                at: 2,
+                checked: true,
+            },
+            Entry::Ticked {
+                answer: 0,
+                at: 0,
+                checked: true,
+            },
+        ];
+        append(&path, &entries).unwrap();
+        let read_back = read(&path).unwrap();
+        assert_eq!(read_back, entries);
+        assert_eq!(
+            super::answers(&read_back),
+            ["Done.", "- [ ] One\n- [x] Two"]
+        );
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

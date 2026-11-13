@@ -1,0 +1,22 @@
+[package]
+name = "typecase-rich"
+description = "Math and Mermaid diagrams drawn as SVG whose text is already paths, so a GPUI image shows them without their fonts: what the Agent panel's `rich-answers` feature draws answers' formulas and diagrams with."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# KaTeX in Rust, laid out natively, with KaTeX's fonts; `raster` gives resvg options with those fonts registered.
+katex-native = { version = "0.1.1", features = ["raster"] }
+# Mermaid in Rust. Without its default features: no command line, no PNG.
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+# The version katex-native's fonts are registered for, which turns text into paths.
+usvg = "0.45"
+
+[dev-dependencies]
+# For `examples/look`, which draws a formula and a diagram as GPUI does, to look at.
+resvg = "0.45"

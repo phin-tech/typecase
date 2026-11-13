@@ -3,6 +3,28 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.27.0 — unreleased
+
+### Added
+
+- Task lists in the agent's answers can be ticked. A tick is kept in the conversation's file
+  (`transcript::Entry::Ticked`, read back by `transcript::answers`), and the agent hears what was ticked and unticked
+  with the next message.
+- Every agent is told, after the app's briefing, what the panel shows of an answer: Markdown in a narrow panel, tables
+  and code kept narrow, task lists that can be ticked, and what it does with math and diagrams. An app's briefing
+  needn't say so itself.
+- The `rich-answers` feature typesets math in answers (`$…$` in a line, `$$…$$` as display math) and draws a code block
+  in `mermaid` as its diagram, in the theme's colours, made smaller to fit the panel. It's KaTeX and Mermaid in Rust,
+  from the new `typecase-rich` crate, and adds KaTeX's fonts, about 0.5 MB. An app turns it on with
+  `features = ["rich-answers"]`; without it, math and diagrams show as written.
+
+### Changed
+
+- **Breaking:** `transcript::Entry` is `#[non_exhaustive]` and has `Ticked`, so an app that matches it adds a `_` arm,
+  and one added later breaks nothing. A version of Typecase without `Ticked` skips those lines.
+- Typecase is on gpui-kit 0.9.1 (gpui-pre 0.3.12), a patch release with nothing to change for it. An app pins
+  `gpui-kit = "=0.9.1"` and takes the patched `gpui-base` from this tag; the patch is the same, reapplied to 0.9.1.
+
 ## 0.26.2 — 2026-11-12
 
 ### Added
