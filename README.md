@@ -863,6 +863,39 @@ typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
 - `cargo run --example driven --features driver` is a small window to try it on, with `examples/driven.script`.
   The tour example takes the driver too, with `TYPECASE_DRIVER_SOCKET` set: `examples/tour*.script` are its demos.
 
+## Charts
+
+`typecase::charts` draws a dashboard's charts in GPUI's own elements, as Boiler Room's Overview has them: a `Waffle`
+of squares, one for each thing counted; `Bars`, stacked, one for each day; a `Strip` of one thing's last results, as a
+CI page shows a job's runs; and a `Stat`, one count large. A `ChartCard` is the box they sit in, with a title and a
+few words at its other end. The charts keep nothing between frames: build them from the app's state as it draws.
+
+Each is given its `Series`, the kinds it counts in their colours, and what it counts as `Mark`s or `Bar`s naming a
+series by index. A mark's id is the thing's own, such as a run's number; its tooltip and click are the app's.
+
+```rust
+let series = vec![
+    Series::new("Succeeded", theme.success.opacity(0.45)),
+    Series::new("Failed", theme.danger),
+];
+ChartCard::new().title("The last 100 runs").child(
+    Waffle::new(series.clone()).marks(runs.iter().map(|run| {
+        // Oldest first: the newest fill the grid, and fewer leave outlines.
+        Mark::new(SharedString::from(format!("run-{}", run.id)), run.failed as usize)
+            .tooltip(run.when.clone())
+            .on_click(cx.listener(move |this, _, _, cx| this.open(run.id, cx)))
+    })),
+);
+Bars::new(series).bars(days.iter().map(|day| {
+    Bar::new(day.key, day.label).count(0, day.good).count(1, day.failed).is_current(day.is_today)
+}));
+```
+
+A bar's tooltip is its label and each series' count unless it's given one. `Bars::most` is the scale, for a
+`ChartCard::aside` such as `most 79`; `charts::percent` rounds a share the way the legend does.
+
+`just demo` opens `demo/`, a made-up fleet's dashboard with every chart.
+
 ## Using it
 
 ```toml

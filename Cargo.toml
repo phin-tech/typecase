@@ -7,7 +7,7 @@ publish = false
 license.workspace = true
 
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "demo"]
 # The patched gpui-base is its own package, used through the patch below, as apps use it.
 exclude = ["vendor"]
 

@@ -7981,6 +7981,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "typecase-demo"
+version = "0.28.0"
+dependencies = [
+ "gpui-kit",
+ "typecase",
+]
+
+[[package]]
 name = "typecase-drive"
 version = "0.28.0"
 

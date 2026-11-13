@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- `typecase::charts`: `Waffle`, `Bars`, `Strip`, `Stat` and `ChartCard`, a dashboard's charts in GPUI's own
+  elements, given `Series` and `Mark`s or `Bar`s, with tooltips and clicks. The README's Charts section has them.
+- `demo/`, the charts with made-up data: `just demo`.
+
 ## 0.28.0 — 2026-11-13
 
 ### Added

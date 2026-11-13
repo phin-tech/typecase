@@ -3,6 +3,8 @@
 //! - [`agent`]: a panel to talk to your own coding agent in, Claude Code, the Pi family or any ACP agent, kept to the
 //!   app's tools, with a conversation for each thing the app names. Running the agent is `typecase-agent`, which has
 //!   no UI dependency.
+//! - [`charts`]: a dashboard's charts in GPUI's own elements: a waffle of squares, one for each thing counted;
+//!   stacked bars, one for each day; a strip of one thing's last results; and a count shown large.
 //! - [`date_prompt`]: a calendar with a line to type a date into, as `fri 3pm` or `+2w`. Reading what's typed is
 //!   `typecase-dates`, which has no UI dependency.
 //! - [`driver`] (feature `driver`): driving the app from a Unix socket while it runs, hidden: keys, typing, clicks
@@ -47,6 +49,7 @@
 pub mod agent;
 pub mod agent_settings;
 pub mod apps_settings;
+pub mod charts;
 pub mod date_prompt;
 #[cfg(feature = "driver")]
 pub mod driver;

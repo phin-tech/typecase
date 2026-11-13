@@ -1,0 +1,14 @@
+[package]
+name = "typecase-demo"
+description = "Typecase's parts with made-up data, to show them: a dashboard of charts."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[dependencies]
+typecase = { path = ".." }
+gpui-kit = "=0.9.1"
+
+[lints]
+workspace = true

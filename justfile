@@ -20,3 +20,8 @@ check-terminal:
     cargo clippy --all-targets --features terminal -- -D warnings
     cargo test --features terminal --lib terminal
     cd vendor/gpui-cn-terminal && CARGO_TARGET_DIR=../../target cargo test
+
+# The demo, a dashboard of the charts with made-up data, as a Mac app
+demo:
+    cargo run -p typecase-demo
+
