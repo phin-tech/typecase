@@ -3,6 +3,13 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.27.1 — 2026-11-13
+
+### Changed
+
+- A suggestion ending in `/` that Tab takes in a searched list waits for more, as one ending in `:` does, so a folder
+  goes on to what's in it: `essays/` rather than `essays/ `. An app that took the space back out itself can stop.
+
 ## 0.27.0 — 2026-11-13
 
 ### Added
