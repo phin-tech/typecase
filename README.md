@@ -258,7 +258,7 @@ results that come in later; `palette.search()` says what's typed now, to drop on
   for `due:<fri`, until what's typed changes. Words are read as `typecase_query::typed_words` reads them, so
   `"good first"` is one.
 - `set_suggestions` lists what the word being typed could become. Tab takes the chosen one, Left and Right choose,
-  and a word ending in `:` waits for its value.
+  and a word ending in `:` waits for its value, as one ending in `/` waits for what's in that folder.
 - Its keys work as any source's do, so `.key("ctrl-l", "insert live list", "query.insert")` and reading
   `palette.query()` puts the query in a Note.
 - `CommandPalette::new("query", vec![], window, cx).searched()` is a palette that's only a query box, and

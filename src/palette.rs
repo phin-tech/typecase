@@ -577,7 +577,7 @@ impl<T: Clone + 'static> CommandPalette<T> {
     }
 
     /// Replaces the word being typed with the chosen suggestion, and finishes it unless it's a key waiting for its
-    /// value: `due:`.
+    /// value, `due:`, or a folder waiting for what's in it, `essays/`.
     fn take_suggestion(&mut self, cx: &mut Context<Self>) {
         let Some(word) = self.suggestions.get(self.suggested).cloned() else {
             return;
@@ -585,7 +585,7 @@ impl<T: Clone + 'static> CommandPalette<T> {
         let start = self.query.len() - self.words().1.len();
         self.query.truncate(start);
         self.query.push_str(&word);
-        if !word.ends_with(':') {
+        if !word.ends_with([':', '/']) {
             self.query.push(' ');
         }
         self.query_changed(cx);
@@ -1517,6 +1517,20 @@ mod tests {
             action: "query.insert".into(),
             command: None,
         }));
+    }
+
+    #[gpui_kit::test]
+    fn a_folder_taken_by_tab_waits_for_what_is_in_it(cx: &mut TestAppContext) {
+        let (palette, _, cx) = query_box(cx);
+        cx.simulate_input("?es");
+        palette.update(cx, |palette, cx| {
+            palette.set_suggestions(vec!["essays/".into()], cx);
+        });
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            palette.read_with(cx, |palette, _| palette.query().to_string()),
+            "?essays/"
+        );
     }
 
     #[gpui_kit::test]
