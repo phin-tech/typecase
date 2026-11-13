@@ -3,6 +3,15 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Changed
+
+- `QuickAdd`'s line is gpui-kit's `Input`, so it has a caret, selection, paste, undo and composed characters, where it
+  could only be typed onto the end and erased from it. Return, Escape and `ctrl-g` do as they did.
+- **Breaking:** `QuickAdd::text` and `QuickAdd::reading` take `cx` (`&App`), and `text` gives a `SharedString`;
+  `QuickAdd::set_text` takes `window` before `cx`. An app that calls them passes them on.
+
 ## 0.27.1 — 2026-11-13
 
 ### Changed

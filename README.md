@@ -420,6 +420,8 @@ As it's typed, it shows under the line what it understood: the date, the dates u
 - As many words at the start as read as a date, or else at the end, are the line's own date: `fri 3pm Pay rent`,
   `Pay rent tomorrow`. A number alone, such as `chapter 12`, isn't one, and words in quotes stay in the title.
 - What's left is the title. Return adds it, with a title, and empties the line; Escape or `ctrl-g` dismisses.
+- The line is gpui-kit's `Input`: a caret, selection, paste and undo, as in any text field. `text(cx)`,
+  `set_text(text, window, cx)` and `reading(cx)` read and change it from the app.
 
 ```rust
 use typecase::{Kind, QuickAdd, QuickAddEvent};

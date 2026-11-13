@@ -4,15 +4,39 @@
 //! Reading the line is `typecase_query::capture`, which has no UI dependency, so a command line or an app's own
 //! box can read text the same way. The line is the card alone: the app places it and hears a [`QuickAddEvent`].
 //!
-//! Keys: Return adds what's typed, if it has a title, and empties the line; Escape or `ctrl-g` dismisses.
+//! Keys: Return adds what's typed, if it has a title, and empties the line; Escape or `ctrl-g` dismisses. The line is
+//! gpui-kit's `Input`, so it has a caret, selection, paste, undo and composed characters.
 
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use typecase_dates::Moment;
 
 pub use typecase_query::capture::Capture;
 use typecase_query::{Filter, Kind};
+
+/// The key context around the line, whose bindings win over the input's own.
+const CONTEXT: &str = "QuickAdd";
+
+actions!(quick_add, [Dismiss]);
+
+/// Whether the line's keys are bound, since they're bound once for the app.
+struct Bound;
+
+impl Global for Bound {}
+
+/// Binds Escape and `ctrl-g` over the input's, which takes Escape itself.
+fn bind_keys(cx: &mut App) {
+    if !cx.has_global::<Bound>() {
+        cx.set_global(Bound);
+        let within = format!("{CONTEXT} > Input");
+        cx.bind_keys([
+            KeyBinding::new("escape", Dismiss, Some(&within)),
+            KeyBinding::new("ctrl-g", Dismiss, Some(&within)),
+        ]);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QuickAddEvent {
@@ -26,9 +50,9 @@ pub struct QuickAdd {
     kinds: Vec<Kind>,
     date_keys: Vec<String>,
     now: Moment,
-    placeholder: String,
-    input: String,
-    focus: FocusHandle,
+    input: Entity<InputState>,
+    /// Draws the reading again as it's typed, and adds on Return.
+    _typed: Subscription,
     /// Gives focus back once it's dropped.
     _held: Subscription,
 }
@@ -46,15 +70,27 @@ impl QuickAdd {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
+        bind_keys(cx);
+        let placeholder = placeholder.to_string();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let typed =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => this.add(window, cx),
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            );
+        let focus = input.read(cx).focus_handle(cx);
         let held = crate::overlay::hold_focus(&focus, window, cx);
         Self {
             kinds,
             date_keys: date_keys.into_iter().map(Into::into).collect(),
             now,
-            placeholder: placeholder.to_string(),
-            input: String::new(),
-            focus,
+            input,
+            _typed: typed,
             _held: held,
         }
     }
@@ -66,20 +102,22 @@ impl QuickAdd {
     }
 
     /// What's typed.
-    pub fn text(&self) -> &str {
-        &self.input
+    pub fn text(&self, cx: &App) -> SharedString {
+        self.input.read(cx).value()
     }
 
     /// Puts `text` in the line, as a draft to go on with.
-    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.input = text.to_string();
+    pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
         cx.notify();
     }
 
     /// What the line says now.
-    pub fn reading(&self) -> Capture {
+    pub fn reading(&self, cx: &App) -> Capture {
         let keys: Vec<&str> = self.date_keys.iter().map(String::as_str).collect();
-        Capture::read(&self.input, &self.kinds, &keys, self.now)
+        Capture::read(&self.text(cx), &self.kinds, &keys, self.now)
     }
 
     /// A filter as it would be typed: `+home` for a kind with a sigil, `area:ops` otherwise.
@@ -96,46 +134,28 @@ impl QuickAdd {
         }
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        let control = keystroke.modifiers.control;
-        match keystroke.key.as_str() {
-            "escape" => cx.emit(QuickAddEvent::Dismissed),
-            "g" if control => cx.emit(QuickAddEvent::Dismissed),
-            "enter" => {
-                let capture = self.reading();
-                if !capture.title.is_empty() {
-                    self.input.clear();
-                    cx.emit(QuickAddEvent::Added(capture));
-                }
-            }
-            "backspace" => {
-                self.input.pop();
-            }
-            _ => {
-                if let Some(text) = &keystroke.key_char
-                    && !control
-                    && !keystroke.modifiers.platform
-                {
-                    self.input.push_str(text);
-                }
-            }
+    /// Adds what the line says, if it has a title, and empties the line.
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let capture = self.reading(cx);
+        if capture.title.is_empty() {
+            return;
         }
-        cx.stop_propagation();
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.emit(QuickAddEvent::Added(capture));
         cx.notify();
+    }
+
+    fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(QuickAddEvent::Dismissed);
     }
 }
 
 impl Render for QuickAdd {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let capture = self.reading();
+        let capture = self.reading(cx);
         let theme = cx.theme();
-        let (muted, border, chip_bg, background) = (
-            theme.muted_foreground,
-            theme.border,
-            theme.secondary,
-            theme.background,
-        );
+        let (border, chip_bg, background) = (theme.border, theme.secondary, theme.background);
         let chip = |text: String| {
             div()
                 .px_1p5()
@@ -159,16 +179,11 @@ impl Render for QuickAdd {
                 .iter()
                 .map(|filter| chip(self.written(filter))),
         );
-        let line = if self.input.is_empty() {
-            div().text_color(muted).child(self.placeholder.clone())
-        } else {
-            div().child(self.input.clone())
-        };
-
         div()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .w(px(480.))
+            .key_context(CONTEXT)
+            .on_action(cx.listener(Self::dismiss))
+            // 480pt at the apps' 13px text.
+            .w(rems(37.))
             .flex()
             .flex_col()
             .bg(background)
@@ -176,7 +191,12 @@ impl Render for QuickAdd {
             .border_color(border)
             .rounded_md()
             .shadow_lg()
-            .child(div().px_3().py_2().child(line))
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .child(Input::new(&self.input).appearance(false)),
+            )
             .when(!chips.is_empty(), |this| {
                 this.child(
                     div()
@@ -263,6 +283,46 @@ mod tests {
         assert_eq!(capture.date, Some(moment("2026-11-06T15:00")));
         assert_eq!(capture.date_for("due"), Some(moment("2026-11-14")));
         assert_eq!(capture.filters, [Filter::new("tag", "home")]);
+    }
+
+    #[gpui_kit::test]
+    fn the_caret_moves_back_to_change_what_was_typed(cx: &mut TestAppContext) {
+        let (said, cx) = line(cx);
+        cx.simulate_input("pay rent");
+        cx.simulate_keystrokes("left left left left");
+        cx.simulate_input("the ");
+        cx.simulate_keystrokes("enter");
+        let said = said.borrow();
+        let [QuickAddEvent::Added(capture)] = &said[..] else {
+            panic!("{said:?}");
+        };
+        assert_eq!(capture.title, "pay the rent");
+    }
+
+    #[gpui_kit::test]
+    fn adding_empties_the_line_for_the_next(cx: &mut TestAppContext) {
+        let (said, cx) = line(cx);
+        cx.simulate_input("pay rent");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("feed cat");
+        cx.simulate_keystrokes("enter");
+        let titles: Vec<String> = said
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                QuickAddEvent::Added(capture) => Some(capture.title.clone()),
+                QuickAddEvent::Dismissed => None,
+            })
+            .collect();
+        assert_eq!(titles, ["pay rent", "feed cat"]);
+    }
+
+    #[gpui_kit::test]
+    fn control_g_dismisses_as_escape_does(cx: &mut TestAppContext) {
+        let (said, cx) = line(cx);
+        cx.simulate_input("pay rent");
+        cx.simulate_keystrokes("ctrl-g");
+        assert_eq!(*said.borrow(), [QuickAddEvent::Dismissed]);
     }
 
     #[gpui_kit::test]
