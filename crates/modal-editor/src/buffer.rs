@@ -4,12 +4,15 @@ use gpui_kit::base::input::{EditorState, RopeExt};
 use gpui_kit::{Context, Window};
 use typecase_vim::Buffer;
 
+use crate::clipboard::Clipboard;
+
 /// Presents the kit's editor state as a [`Buffer`]. It owns the text; this converts
 /// between the engine's char columns and the editor's byte offsets.
 pub(crate) struct EditorBuffer<'a, 'b> {
     pub state: &'a mut EditorState,
     pub window: &'a mut Window,
     pub cx: &'a mut Context<'b, EditorState>,
+    pub clipboard: Option<&'a Clipboard>,
 }
 
 impl EditorBuffer<'_, '_> {
@@ -135,5 +138,15 @@ impl Buffer for EditorBuffer<'_, '_> {
         let start = text.char_index_to_offset(index);
         self.state.set_selected_range(start..end, self.cx);
         self.state.replace("", self.window, self.cx);
+    }
+
+    fn yanked(&mut self, text: &str, lines: bool) {
+        if let Some(clipboard) = self.clipboard {
+            (clipboard.write)(text, lines, self.cx);
+        }
+    }
+
+    fn to_paste(&mut self) -> Option<(String, bool)> {
+        (self.clipboard?.read)(self.cx)
     }
 }

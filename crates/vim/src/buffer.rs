@@ -33,6 +33,17 @@ pub trait Buffer {
     fn is_line_hidden(&self, _line: usize) -> bool {
         false
     }
+
+    /// Hears what `y`, `d`, `c` or `x` just took, `lines` when it was whole lines, to keep
+    /// somewhere of the host's too, such as the system clipboard. Buffers that leave it to the
+    /// engine's own register ignore this.
+    fn yanked(&mut self, _text: &str, _lines: bool) {}
+
+    /// What `p` and `P` paste instead of the engine's register, as `(text, lines)`, such as
+    /// what's on the system clipboard. `None` pastes the register.
+    fn to_paste(&mut self) -> Option<(String, bool)> {
+        None
+    }
 }
 
 /// A rope-backed [`Buffer`] for headless use.

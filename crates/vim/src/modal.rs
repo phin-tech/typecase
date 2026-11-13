@@ -564,7 +564,7 @@ impl Modal {
                     };
                     self.move_to(line, column, buffer);
                 }
-                self.paste(after, buffer);
+                self.paste_from_host(after, buffer);
             }
             Command::OpenSearch => {
                 self.mode = Mode::CommandLine;
@@ -969,6 +969,7 @@ impl Modal {
             text: span_text(buffer, start, end),
             lines: false,
         };
+        buffer.yanked(&self.register.text, false);
         match operator {
             Operator::Yank => self.move_to(start.0, start.1, buffer),
             Operator::Delete => {
@@ -1061,6 +1062,7 @@ impl Modal {
             text: lines.join("\n"),
             lines: true,
         };
+        buffer.yanked(&self.register.text, true);
         match operator {
             Operator::Yank => self.move_to(line, column, buffer),
             Operator::Delete => {
@@ -1074,6 +1076,14 @@ impl Modal {
                 self.move_to(line, 0, buffer);
             }
         }
+    }
+
+    /// `p` and `P`: what the host offers in place of the register, or the register.
+    fn paste_from_host(&mut self, after: bool, buffer: &mut impl Buffer) {
+        if let Some((text, lines)) = buffer.to_paste() {
+            self.register = Register { text, lines };
+        }
+        self.paste(after, buffer);
     }
 
     fn paste(&mut self, after: bool, buffer: &mut impl Buffer) {

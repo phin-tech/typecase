@@ -1149,3 +1149,70 @@ fn a_command_the_host_defines_comes_back_as_its_name_and_the_rest_of_the_line() 
     assert_eq!(crate::ex::parse("commit"), other("commit", ""));
     assert_eq!(crate::ex::parse("commit "), other("commit", ""));
 }
+
+/// A buffer with a clipboard of its own, as a host that shares `y` and `p` with the system's.
+struct Clipped {
+    buffer: RopeBuffer,
+    clipboard: Option<(String, bool)>,
+}
+
+impl Buffer for Clipped {
+    fn line_count(&self) -> usize {
+        self.buffer.line_count()
+    }
+    fn line(&self, line: usize) -> String {
+        self.buffer.line(line)
+    }
+    fn cursor(&self) -> (usize, usize) {
+        self.buffer.cursor()
+    }
+    fn set_cursor(&mut self, line: usize, column: usize) {
+        self.buffer.set_cursor(line, column);
+    }
+    fn insert(&mut self, c: char) {
+        self.buffer.insert(c);
+    }
+    fn delete_backward(&mut self) {
+        self.buffer.delete_backward();
+    }
+    fn replace_span(&mut self, start: (usize, usize), end: (usize, usize), text: &str) {
+        self.buffer.replace_span(start, end, text);
+    }
+    fn delete_lines(&mut self, lines: std::ops::RangeInclusive<usize>) {
+        self.buffer.delete_lines(lines);
+    }
+    fn undo(&mut self) {
+        self.buffer.undo();
+    }
+    fn redo(&mut self) {
+        self.buffer.redo();
+    }
+    fn yanked(&mut self, text: &str, lines: bool) {
+        self.clipboard = Some((text.to_string(), lines));
+    }
+    fn to_paste(&mut self) -> Option<(String, bool)> {
+        self.clipboard.clone()
+    }
+}
+
+#[test]
+fn a_host_hears_each_yank_and_supplies_what_p_pastes() {
+    let mut modal = Modal::default();
+    let mut buffer = Clipped {
+        buffer: RopeBuffer::new("one\ntwo"),
+        clipboard: None,
+    };
+    for c in "yy".chars() {
+        let _ = modal.handle_key(Key::Char(c), &mut buffer);
+    }
+    assert_eq!(buffer.clipboard, Some(("one".to_string(), true)));
+    for c in "jdw".chars() {
+        let _ = modal.handle_key(Key::Char(c), &mut buffer);
+    }
+    assert_eq!(buffer.clipboard, Some(("two".to_string(), false)));
+
+    // Copied in another app since: p pastes that, not what was last yanked here.
+    buffer.clipboard = Some(("three".to_string(), true));
+    let _ = modal.handle_key(Key::Char('p'), &mut buffer);
+    assert_eq!(buffer.buffer.text(), "one\n\nthree");
+}

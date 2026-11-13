@@ -10,6 +10,7 @@ use typecase_vim::{
 
 use crate::block_cursor::{CursorColors, block_cursor};
 use crate::buffer::EditorBuffer;
+use crate::clipboard::Clipboard;
 use crate::keys::translate;
 use crate::overlay::{Overlay, OverlayContent, overlays};
 use crate::placing::placing_marks;
@@ -33,6 +34,10 @@ pub struct ModalEditor {
     /// A button is down over the text, so changes to the selection are the mouse's.
     mouse_down: bool,
     overlays: Vec<Overlay>,
+    /// How the clipboard is written and read: by `copy` and `cut`, and by `y` and `p` too
+    /// while `yanks_on_clipboard` is on.
+    clipboard: Clipboard,
+    yanks_on_clipboard: bool,
     _keys: Subscription,
     _selection: Subscription,
 }
@@ -85,6 +90,8 @@ impl ModalEditor {
             drawn: None,
             mouse_down: false,
             overlays: Vec::new(),
+            clipboard: Clipboard::system(),
+            yanks_on_clipboard: false,
             _keys: keys,
             _selection: selection,
         }
@@ -187,12 +194,28 @@ impl ModalEditor {
         true
     }
 
-    /// Puts the selection on the system clipboard.
+    /// How [`Self::copy`] and [`Self::cut`] write the clipboard, and `y` and `p` while
+    /// [`Self::set_yanks_on_clipboard`] has them share it. [`Clipboard::system`] until then.
+    pub fn set_clipboard(&mut self, clipboard: Clipboard) {
+        self.clipboard = clipboard;
+    }
+
+    /// Whether `y`, `d`, `c` and `x` put what they take on the clipboard too, and `p` pastes
+    /// what's there, as Vim's `clipboard=unnamed` does. Off, they keep to the engine's register.
+    pub fn set_yanks_on_clipboard(&mut self, on: bool) {
+        self.yanks_on_clipboard = on;
+    }
+
+    /// Puts the selection on the system clipboard, as the clipboard given writes it.
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         if self.selection_head.is_some() {
             let text = self.state.read(cx).selected_text().to_string();
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.write_clipboard(&text, cx);
         }
+    }
+
+    fn write_clipboard(&self, text: &str, cx: &mut App) {
+        (self.clipboard.write)(text, false, cx);
     }
 
     /// Moves the selection to the system clipboard, as one undo step.
@@ -201,7 +224,7 @@ impl ModalEditor {
             return;
         }
         let text = self.state.read(cx).selected_text().to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.write_clipboard(&text, cx);
         self.run_named("selection.delete", window, cx);
     }
 
@@ -308,11 +331,17 @@ impl ModalEditor {
         let engine = &mut self.modal;
         let selection_head = &mut self.selection_head;
         let drawn = &mut self.drawn;
+        let clipboard = self.yanks_on_clipboard.then_some(&self.clipboard);
         self.state.update(cx, |state, cx| {
             if let Some(head) = selection_head.take() {
                 state.set_selected_range(head..head, cx);
             }
-            let mut buffer = EditorBuffer { state, window, cx };
+            let mut buffer = EditorBuffer {
+                state,
+                window,
+                cx,
+                clipboard,
+            };
             let output = run(engine, &mut buffer);
             if let Some(span) = engine.selection(&buffer) {
                 *selection_head = Some(buffer.state.cursor());
@@ -558,6 +587,28 @@ mod tests {
         let copied = cx.update(|_, cx| cx.read_from_clipboard());
         assert_eq!(copied.and_then(|item| item.text()), Some(selected));
         view.read_with(cx, |view, _| assert_eq!(view.mode(), Mode::Visual));
+    }
+
+    #[gpui_kit::test]
+    fn with_the_system_clipboard_y_and_p_meet_other_apps(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx, "one\ntwo");
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| view.set_yanks_on_clipboard(true));
+        });
+        cx.simulate_keystrokes("y y");
+        cx.run_until_parked();
+        let copied = cx.update(|_, cx| cx.read_from_clipboard());
+        assert_eq!(
+            copied.and_then(|item| item.text()).as_deref(),
+            Some("one\n")
+        );
+
+        cx.update(|_, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("three\n".into()));
+        });
+        cx.simulate_keystrokes("j p");
+        cx.run_until_parked();
+        assert_eq!(value(&view, cx), "one\ntwo\nthree");
     }
 
     #[gpui_kit::test]

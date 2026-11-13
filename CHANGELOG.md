@@ -5,6 +5,15 @@ them from the tag of the same name, `v0.14.0`.
 
 ## Unreleased
 
+### Added
+
+- `ModalEditor::set_yanks_on_clipboard(true)` has `y`, `d`, `c`, `x` and `p` share the system clipboard, as Vim's
+  `clipboard=unnamed`, and `ModalEditor::set_clipboard` changes how it's written and read, by `copy` and `cut` too: a
+  `Clipboard` of the app's own `write` and `read`, or `Clipboard::system()`, the plain one. Without either, nothing
+  changes.
+- `typecase_vim::Buffer::yanked` hears what an operator took, and `Buffer::to_paste` gives what `p` pastes in place of
+  the register. Both default to doing nothing.
+
 ### Changed
 
 - `QuickAdd`'s line is gpui-kit's `Input`, so it has a caret, selection, paste, undo and composed characters, where it

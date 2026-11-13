@@ -183,6 +183,13 @@ doesn't handle reaches the app by name. It uses what Typecase's patched gpui-bas
 line numbers, indents shown but not written), so an app takes the patch from the same tag. Moved from Microfiche,
 whose editor it is.
 
+`y`, `d`, `c`, `x` and `p` keep to the engine's own register, as Vim's do. `set_yanks_on_clipboard(true)` has them
+share the system clipboard instead, as Vim's `clipboard=unnamed` does: whole lines go on it ending in a line break, and
+`p` pastes whatever was copied last, here or in another app. `set_clipboard` changes how the clipboard is written and
+read, by `copy` and `cut` as well as by `y` and `p`: an app that gives other apps Markdown, with its own text hidden
+beside it, gives a `Clipboard` of its own, a `write` for what was taken and a `read` for what to paste.
+`Clipboard::system()` is the plain one. In `typecase-vim`, the same is `Buffer::yanked` and `Buffer::to_paste`.
+
 ## Command palette
 
 A ⌘K card of the app's commands, from Microfiche's pickers, made general. Type a few letters of a name, in order, and
