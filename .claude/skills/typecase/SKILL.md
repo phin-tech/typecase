@@ -9,26 +9,43 @@ Phin Tech's Mac apps are Rust on GPUI, through gpui-kit, with the parts they sha
 they're all written to. Typecase's own `AGENTS.md` adds what's only Typecase's (its public API, parts that hold the
 keyboard, its release); a project's `AGENTS.md` wins where it says otherwise.
 
-## 1. Find the sources
+## 1. Choose what to build with
 
-The docs sites only sketch the API, so read the source at the versions the project pins. In the project:
+Reach for the most finished piece that fits, in this order:
+
+1. **A Typecase part**, when the app needs one of the things Typecase shares (palette, filter bar, settings window,
+   themes, toasts, tour, Agent panel; its `README.md` lists them all).
+2. **A gpui-kit component**, from the [component index](https://gpui-kit.com/component/): buttons, inputs, selects,
+   menus, dialogs, popovers, lists, tables, trees, tabs, sidebars, and more. Look there before building any control
+   by hand.
+3. **GPUI elements** (`div()`, `h_flex()`, `v_flex()`), for layout and for what neither has.
+
+## 2. Read how it's used
+
+- **A gpui-kit component**: its page, `https://gpui-kit.com/component/<name>` (`button`, `color-picker`;
+  `dropdown_button` is the one with an underscore), is the default reference: imports, usage, variants, sizes and
+  states, with code. Read it before using the component, and follow its usage over guessing from the type.
+- **A Typecase part**: its section of `README.md`, at the version the project pins.
+- **GPUI itself, or anything a page or the README leaves open**: the source, at the versions the project pins.
+  gpui-kit.com only sketches GPUI's own API, and the site follows gpui-kit's latest release, which can be ahead of
+  the pin. In the project:
 
 ```sh
 cargo metadata --format-version 1 \
-  | jq -r '.packages[] | select(.name | test("^(typecase|gpui-pre|gpui-kit)$")) | "\(.name) \(.version) \(.manifest_path)"'
+  | jq -r '.packages[] | select(.name | test("^(typecase|gpui-pre|gpui-component)$")) | "\(.name) \(.version) \(.manifest_path)"'
 ```
 
 - **gpui-pre** is GPUI itself: `Context`, `Window`, elements, `Styled`, actions, tests.
-- **gpui-kit** is the components: `Button`, `Input`, `TextView`, menus, `Dialog`, the theme.
-- **typecase** is the parts. Its `README.md`, beside that manifest, is how an app uses each one, at the version
-  pinned; read the part's section before using it, and its source when the README leaves something open.
+- **gpui-component** is gpui-kit's components and theme, which gpui-kit re-exports as `gpui_kit::component`.
+- **typecase** is the parts, with the `README.md` beside its manifest. In Typecase itself, the parts are `src/`, and
+  the UI-free crates are `crates/`.
 
-In Typecase itself, the parts are `src/`, and the UI-free crates are `crates/`.
+When a component's page and the pinned source disagree, the source wins: the page is for a newer gpui-kit.
 
-Done when you've read the definition of every GPUI, gpui-kit or Typecase item your change calls in a way it hasn't
-been called before.
+Done when you've read the page, README section or definition of every gpui-kit, Typecase or GPUI item your change
+uses in a way the project hasn't used it before.
 
-## 2. Write to the rules
+## 3. Write to the rules
 
 These follow gpui-kit's [Coding Guide](https://gpui-kit.com/docs/coding-guides/), as Typecase does them. Read the guide
 for anything they don't cover.
@@ -96,7 +113,7 @@ does.
 
 Comments say why, in plain sentences. Doc comments say what a thing is or does, from the caller's side.
 
-## 3. Lints
+## 4. Lints
 
 The workspace's `[workspace.lints]` in `Cargo.toml` is the lint set; every member crate has `[lints] workspace =
 true`. When a lint fires, fix the code. When the code is right as it is, put `#[expect(lint, reason = "…")]` on the
