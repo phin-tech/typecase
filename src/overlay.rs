@@ -296,7 +296,7 @@ mod tests {
             editor.update(cx, |editor, cx| {
                 editor.editor.focus(window, cx);
                 editor.open_palette(window, cx);
-            })
+            });
         });
         cx.run_until_parked();
         let palette_focused = cx.update(|window, cx| {

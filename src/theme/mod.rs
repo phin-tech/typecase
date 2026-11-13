@@ -244,6 +244,10 @@ pub fn settings(cx: &App) -> ThemeSettings {
 }
 
 /// Shows `settings`, for every window.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public; taking a reference would break the apps"
+)]
 pub fn apply(settings: ThemeSettings, cx: &mut App) {
     let Some(state) = cx.try_global::<State>() else {
         panic!("typecase::theme::init must run before typecase::theme::apply");

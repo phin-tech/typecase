@@ -39,7 +39,7 @@ impl AgentPanel {
         let place = setup.place;
         // What the header offers follows the panel's state, kept in step here rather than as it's drawn.
         let synced = cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
-            this.sync(window, cx)
+            this.sync(window, cx);
         });
         cx.defer_in(window, |this, window, cx| this.sync(window, cx));
         AgentPanel {
@@ -195,6 +195,10 @@ impl AgentPanel {
 
     /// Sends `message` in the conversation about `topic`, whether or not it's showing, naming the topic for the agent.
     /// While its agent is answering, it waits its turn.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "public; taking a reference would break the apps"
+    )]
     pub fn send_in(&mut self, topic: Option<String>, message: String, cx: &mut Context<Self>) {
         if topic == self.looking_at {
             self.scroll.scroll_to_bottom();
@@ -209,7 +213,7 @@ impl AgentPanel {
             return;
         }
         thread.said.push(Said::You(message.clone()));
-        self.deliver(topic.clone(), message, cx);
+        self.deliver(&topic, message, cx);
         self.save(&topic);
     }
 
@@ -263,12 +267,12 @@ impl AgentPanel {
     }
 
     /// Writes `message` to `topic`'s agent, starting it if it isn't running, or if another agent's been chosen since.
-    pub(super) fn deliver(&mut self, topic: Topic, message: String, cx: &mut Context<Self>) {
+    pub(super) fn deliver(&mut self, topic: &Topic, message: String, cx: &mut Context<Self>) {
         let kind = (self.setup.agent)(cx);
         self.clock += 1;
         let clock = self.clock;
-        let reads = self.reads(&topic, cx);
-        let thread = self.thread(&topic);
+        let reads = self.reads(topic, cx);
+        let thread = self.thread(topic);
         thread.used = clock;
         if thread.stale
             || thread
@@ -280,14 +284,14 @@ impl AgentPanel {
             thread.stale = false;
         }
         let mut message = message;
-        if self.threads[&topic].running.is_none() {
-            if let Err(why) = self.start(&topic, kind, cx) {
-                self.thread(&topic).said.push(Said::Failed(why));
+        if self.threads[topic].running.is_none() {
+            if let Err(why) = self.start(topic, kind, cx) {
+                self.thread(topic).said.push(Said::Failed(why));
                 return;
             }
-            self.end_spare(&topic);
+            self.end_spare(topic);
             // An agent that can't pick up its session is told what was said before, which it doesn't remember.
-            let thread = self.thread(&topic);
+            let thread = self.thread(topic);
             let before = thread.said.len().saturating_sub(1);
             if !kind.resumes() && before > 0 {
                 let earlier: Vec<Entry> = thread.said[..before].iter().filter_map(entry).collect();
@@ -298,10 +302,10 @@ impl AgentPanel {
             }
         }
         // What was ticked in its answers since, so it knows where the person has got to.
-        let ticks = std::mem::take(&mut self.thread(&topic).ticks);
+        let ticks = std::mem::take(&mut self.thread(topic).ticks);
         let message = with_ticks(&message, &ticks);
         let stopped = self.setup.wording.say("The agent stopped listening", &[]);
-        let thread = self.thread(&topic);
+        let thread = self.thread(topic);
         let lines = match &mut thread.running {
             Some(running) => running.talk.say(&about(&message, topic.as_deref())),
             None => vec![],
@@ -366,7 +370,7 @@ impl AgentPanel {
             return;
         };
         thread.said.push(Said::You(message.clone()));
-        self.deliver(topic.clone(), message, cx);
+        self.deliver(&topic, message, cx);
         self.save(&topic);
         self.save_queue(&topic);
         self.scroll.scroll_to_bottom();

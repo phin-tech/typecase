@@ -505,9 +505,9 @@ mod tests {
         let heard = done.clone();
         cx.update(|_, cx| {
             cx.subscribe(&frame, move |_, event: &WelcomeEvent, _| {
-                heard.set(*event == WelcomeEvent::Done)
+                heard.set(*event == WelcomeEvent::Done);
             })
-            .detach()
+            .detach();
         });
         cx.update(|_, cx| frame.update(cx, |frame, cx| frame.show(2, cx)));
         draw(cx);

@@ -99,7 +99,7 @@ impl Announced {
     /// Its server, as an agent is given it.
     pub fn server(&self) -> Server {
         let mut server = Server::new(&self.id, &self.command).args(self.args.clone());
-        server.cli = self.cli.clone();
+        server.cli.clone_from(&self.cli);
         self.env
             .iter()
             .fold(server, |server, (name, value)| server.env(name, value))

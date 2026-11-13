@@ -106,7 +106,7 @@ impl FilterBar {
     /// Shows `filters`, as when the app restores them; says nothing back.
     pub fn set_filters(&mut self, filters: Filters, window: &mut Window, cx: &mut Context<Self>) {
         self.filters = filters;
-        self.rebuild(String::new(), window, cx);
+        self.rebuild("", window, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -142,7 +142,7 @@ impl FilterBar {
         }
         let sign = filter.op.sign();
         match kind.and_then(|kind| kind.sigil) {
-            Some(sigil) if filter.op == query::Op::Is => format!("{not}{sigil}{title}"),
+            Some(sigil) if filter.op == Op::Is => format!("{not}{sigil}{title}"),
             _ => format!("{not}{}:{sign}{title}", filter.key),
         }
     }
@@ -258,9 +258,9 @@ impl FilterBar {
             Typing::Value(kind, key, typed, negated) => {
                 let choices = self.choices(&key, cx);
                 let (op, typed) = if kind.ordered {
-                    query::Op::split(typed)
+                    Op::split(typed)
                 } else {
-                    (query::Op::Is, typed)
+                    (Op::Is, typed)
                 };
                 let make = |value: &str| Filter::new(&key, value).negated(negated).op(op);
                 let not = if negated { "not " } else { "" };
@@ -367,11 +367,11 @@ impl FilterBar {
             }
         }
         self.change(filters, cx);
-        self.rebuild(unread.join(" "), window, cx);
+        self.rebuild(&unread.join(" "), window, cx);
     }
 
     /// Makes the box show the filters as pills, then `rest` to go on typing.
-    fn rebuild(&mut self, rest: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn rebuild(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) {
         let mut text = String::new();
         let mut spans = vec![];
         for id in self.filters.token_ids() {
@@ -384,7 +384,7 @@ impl FilterBar {
             spans.push((start..text.len(), InlineToken::new(id, label)));
             text.push(' ');
         }
-        text.push_str(&rest);
+        text.push_str(rest);
         let content = spans.into_iter().try_fold(
             InputContent::new(text.clone()),
             |content, (range, token)| content.with_token(range, token),
@@ -434,7 +434,7 @@ impl FilterBar {
             filters.pills.retain(|pill| *pill != filter);
         }
         self.change(filters, cx);
-        self.rebuild(typed, window, cx);
+        self.rebuild(&typed, window, cx);
         self.focus(window, cx);
     }
 
@@ -443,13 +443,13 @@ impl FilterBar {
         let mut filters = self.filters.clone();
         filters.toggle(filter);
         self.change(filters, cx);
-        self.rebuild(String::new(), window, cx);
+        self.rebuild("", window, cx);
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         self.change(Filters::default(), cx);
-        self.rebuild(String::new(), window, cx);
+        self.rebuild("", window, cx);
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -612,7 +612,7 @@ impl FilterBar {
             .child(div().w(rems(1.)).flex_none().when(checked, |mark| {
                 mark.child(Icon::new(IconName::Check).small())
             }))
-            .child(choice.title.clone())
+            .child(choice.title)
             .into_any_element()
         });
         std::iter::once(back).chain(choices).collect()

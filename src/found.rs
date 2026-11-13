@@ -134,7 +134,7 @@ pub fn ask(
                 } else {
                     wording.say("Not Now", &[])
                 };
-                move |button| button.label(label.clone())
+                move |button| button.label(label)
             })))
     });
 }

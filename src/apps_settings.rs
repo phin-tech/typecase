@@ -65,7 +65,7 @@ impl AppsSettings {
                 SettingItem::render(move |_, _, cx| {
                     div()
                         .text_sm()
-                        .text_color(gpui_kit::component::ActiveTheme::theme(cx).muted_foreground)
+                        .text_color(component::ActiveTheme::theme(cx).muted_foreground)
                         .child(say(
                             "None found yet. Each app says it's here the first time it opens.",
                         ))
@@ -79,11 +79,11 @@ impl AppsSettings {
                 ]),
             );
         }
-        group.items(found.into_iter().map(|app| self.item(app)))
+        group.items(found.into_iter().map(|app| self.item(&app)))
     }
 
     /// One app: its title, what it offers, and its switch.
-    fn item(&self, app: Announced) -> SettingItem {
+    fn item(&self, app: &Announced) -> SettingItem {
         let id = app.id.clone();
         let decisions = self.decisions.clone();
         let (read, chose) = (self.decisions.clone(), self.on_chose.clone());
@@ -95,7 +95,7 @@ impl AppsSettings {
             }
         });
         SettingItem::new(app.title.clone(), switch)
-            .description(offers(&app, self.translate.as_ref()))
+            .description(offers(app, self.translate.as_ref()))
             .keywords(
                 [
                     "apps".to_string(),

@@ -11,7 +11,7 @@ fn rgb(color: Hsla) -> u32 {
 fn both_appearances_use_the_shared_archive_palette(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        typecase::theme::init(cx);
+        theme::init(cx);
         for (mode, expected) in [
             (
                 ThemeMode::Light,
@@ -53,7 +53,7 @@ fn installing_the_theme_keeps_and_applies_the_current_appearance(cx: &mut TestAp
         gpui_kit::init(cx);
         for (mode, expected) in [(ThemeMode::Dark, 0x242225), (ThemeMode::Light, 0xf2e9d9)] {
             Theme::change(mode, None, cx);
-            typecase::theme::init(cx);
+            theme::init(cx);
             assert_eq!(cx.theme().mode, mode);
             assert_eq!(rgb(cx.theme().background), expected);
         }
@@ -64,7 +64,7 @@ fn installing_the_theme_keeps_and_applies_the_current_appearance(cx: &mut TestAp
 fn text_reads_at_four_and_a_half_to_one_on_pages_and_selected_rows(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        typecase::theme::init(cx);
+        theme::init(cx);
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             Theme::change(mode, None, cx);
             let theme = cx.theme();
@@ -82,7 +82,7 @@ fn text_reads_at_four_and_a_half_to_one_on_pages_and_selected_rows(cx: &mut Test
 fn an_app_can_add_its_own_fonts_to_each_theme(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        typecase::theme::init_with(cx, |theme| {
+        theme::init_with(cx, |theme| {
             theme.mono_font_family = Some(
                 if theme.mode.is_dark() {
                     "Dark Mono"
@@ -110,7 +110,7 @@ fn an_app_can_add_its_own_fonts_to_each_theme(cx: &mut TestAppContext) {
 fn links_are_the_palettes_green_not_the_accent(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        typecase::theme::init(cx);
+        theme::init(cx);
         for (mode, expected) in [(ThemeMode::Light, 0x476c65), (ThemeMode::Dark, 0x99b5a0)] {
             Theme::change(mode, None, cx);
             assert_eq!(rgb(cx.theme().link), expected, "{mode:?}");
@@ -133,7 +133,7 @@ fn every_bundled_theme_is_offered_for_its_mode(cx: &mut TestAppContext) {
         let names = |mode, cx: &gpui_kit::App| -> Vec<String> {
             theme::themes(mode, cx)
                 .iter()
-                .map(|name| name.to_string())
+                .map(ToString::to_string)
                 .collect()
         };
         assert_eq!(
@@ -430,7 +430,7 @@ fn clicking_a_swatch_in_the_picker_chooses_it(cx: &mut TestAppContext) {
         theme::set_appearance(Appearance::Dark, cx);
         let heard = heard.clone();
         theme::on_change(cx, move |settings, _| {
-            heard.borrow_mut().push(settings.dark.to_string())
+            heard.borrow_mut().push(settings.dark.to_string());
         });
     });
     let (_, cx) = cx.add_window_view(|window, cx: &mut Context<Root>| {
@@ -498,7 +498,7 @@ fn listen(cx: &mut gpui_kit::App) -> std::rc::Rc<std::cell::RefCell<Vec<String>>
     let heard = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
     let hearing = heard.clone();
     theme::on_change(cx, move |settings, _| {
-        hearing.borrow_mut().push(settings.dark.to_string())
+        hearing.borrow_mut().push(settings.dark.to_string());
     });
     heard
 }
@@ -711,7 +711,7 @@ fn the_picker_chooses_a_family_for_both_modes_in_one_click(cx: &mut TestAppConte
         theme::apply(
             settings(Appearance::Dark, "Typecase Light", "Nightbrew Cove"),
             cx,
-        )
+        );
     });
     // Only families with both modes are offered.
     assert!(cx.debug_bounds("theme-family-Nightbrew Cove").is_none());

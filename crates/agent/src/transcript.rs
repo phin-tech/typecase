@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn a_queue_is_kept_beside_its_conversation_and_gone_once_empty() {
         let folder = std::env::temp_dir().join(format!("typecase-queue-{}", std::process::id()));
-        let path = super::file(&folder, Some("acme/api#12"));
+        let path = file(&folder, Some("acme/api#12"));
         assert!(super::read_queue(&path).is_empty());
         super::write_queue(&path, &["One".into(), "Two".into()]).unwrap();
         assert_eq!(

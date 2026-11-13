@@ -127,6 +127,10 @@ impl EventEmitter<FontPickerEvent> for FontPicker {}
 impl FontPicker {
     /// Lists `presets` above the installed families, with `chosen` on the button. A family that
     /// isn't installed any more is still listed, so the button can name it.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "public; taking a reference would break the apps"
+    )]
     pub fn new(
         presets: Vec<Preset>,
         chosen: Option<Font>,

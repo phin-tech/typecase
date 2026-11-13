@@ -64,12 +64,47 @@ impl SlashCommand {
 /// Whose a line of the `/` menu is, which says what choosing it does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Slashed {
-    /// The panel's own: a new conversation, stopping, or the general conversation and back.
-    Panel(&'static str),
+    /// The panel's own, done at once.
+    Panel(PanelCommand),
     /// The app's, which it's told of.
     App,
     /// The agent's, which is written into the input for the rest of the message.
     Agent,
+}
+
+/// The panel's own commands in the `/` menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelCommand {
+    /// Starts a new conversation, putting the one showing aside.
+    New,
+    /// Stops the agent answering.
+    Stop,
+    /// Switches to the general conversation and back.
+    All,
+}
+
+impl PanelCommand {
+    const ALL: [Self; 3] = [Self::New, Self::Stop, Self::All];
+
+    /// What it's typed as, after the `/`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Stop => "stop",
+            Self::All => "all",
+        }
+    }
+}
+
+/// A key the `/` menu takes while it's open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SlashKey {
+    Up,
+    Down,
+    /// Return or Tab.
+    Choose,
+    /// Escape.
+    Close,
 }
 
 /// A line of the `/` menu.
@@ -95,19 +130,16 @@ impl AgentPanel {
         }
         let say = |english: &str| self.setup.wording.say(english, &[]);
         let general = self.setup.wording.general.clone();
-        let panel = [
-            ("new", say("Start a new conversation")),
-            ("stop", say("Stop the agent answering")),
-            (
-                "all",
-                say("Switch to %{general} and back").replace("%{general}", &general),
-            ),
-        ]
-        .into_iter()
-        .map(|(name, description)| SlashLine {
-            name: name.to_string(),
-            description,
-            whose: Slashed::Panel(name),
+        let panel = PanelCommand::ALL.into_iter().map(|command| SlashLine {
+            name: command.name().to_string(),
+            description: match command {
+                PanelCommand::New => say("Start a new conversation"),
+                PanelCommand::Stop => say("Stop the agent answering"),
+                PanelCommand::All => {
+                    say("Switch to %{general} and back").replace("%{general}", &general)
+                }
+            },
+            whose: Slashed::Panel(command),
         });
         let app = self
             .setup
@@ -146,17 +178,17 @@ impl AgentPanel {
 
     /// The `/` menu's keys while it's open, which [`SLASH`] binds over the input's: ↑ and ↓ move, Return and Tab
     /// choose, Escape closes it.
-    pub(super) fn slash_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn slash_key(&mut self, key: SlashKey, window: &mut Window, cx: &mut Context<Self>) {
         let lines = self.slash_lines(cx);
         if lines.is_empty() {
             return;
         }
         let at = self.slash_at.min(lines.len() - 1);
         match key {
-            "up" => self.slash_at = at.checked_sub(1).unwrap_or(lines.len() - 1),
-            "down" => self.slash_at = (at + 1) % lines.len(),
-            "enter" => self.choose_slash(lines[at].clone(), window, cx),
-            _ => self.slash_closed = Some(self.input.read(cx).value().to_string()),
+            SlashKey::Up => self.slash_at = at.checked_sub(1).unwrap_or(lines.len() - 1),
+            SlashKey::Down => self.slash_at = (at + 1) % lines.len(),
+            SlashKey::Choose => self.choose_slash(lines[at].clone(), window, cx),
+            SlashKey::Close => self.slash_closed = Some(self.input.read(cx).value().to_string()),
         }
         cx.notify();
     }
@@ -171,15 +203,15 @@ impl AgentPanel {
     ) {
         let written = match &line.whose {
             Slashed::Agent => format!("/{} ", line.name),
-            _ => String::new(),
+            Slashed::Panel(_) | Slashed::App => String::new(),
         };
         self.input
             .update(cx, |input, cx| input.set_value(written, window, cx));
         self.slash_at = 0;
         match line.whose {
-            Slashed::Panel("new") => self.clear(cx),
-            Slashed::Panel("stop") => self.stop(cx),
-            Slashed::Panel(_) => self.switch_general(cx),
+            Slashed::Panel(PanelCommand::New) => self.clear(cx),
+            Slashed::Panel(PanelCommand::Stop) => self.stop(cx),
+            Slashed::Panel(PanelCommand::All) => self.switch_general(cx),
             Slashed::App => cx.emit(AgentEvent::Slash(line.name)),
             Slashed::Agent => {}
         }

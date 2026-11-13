@@ -94,8 +94,8 @@ fn a_conversation_is_read_back_as_it_was_said_and_its_session_resumed() {
     ];
     transcript::append(
         &file,
-        &[typecase_agent::transcript::Entry::Session {
-            agent: typecase_agent::AgentKind::Pi,
+        &[transcript::Entry::Session {
+            agent: AgentKind::Pi,
             id: "s1".into(),
         }],
     )
@@ -105,7 +105,7 @@ fn a_conversation_is_read_back_as_it_was_said_and_its_session_resumed() {
     assert_eq!(thread.said, said);
     assert_eq!(thread.saved, 3);
     let (agent, session) = thread.session.unwrap();
-    assert_eq!(agent, typecase_agent::AgentKind::Pi);
+    assert_eq!(agent, AgentKind::Pi);
     assert!(session.begun, "resumed, not begun again");
     std::fs::remove_dir_all(folder).unwrap();
 }
@@ -118,11 +118,11 @@ fn claude_panel(
     std::rc::Rc<std::cell::RefCell<Vec<super::AgentEvent>>>,
     &mut gpui_kit::VisualTestContext,
 ) {
-    panel_for(super::AgentKind::Claude, cx)
+    panel_for(AgentKind::Claude, cx)
 }
 
 /// What a panel for `kind` is set up with in a test: no conversations kept, and Claude Code's model chosen.
-fn setup(kind: super::AgentKind) -> super::AgentSetup {
+fn setup(kind: AgentKind) -> super::AgentSetup {
     let folder = std::env::temp_dir().join(format!("typecase-panel-menus-{}", std::process::id()));
     super::AgentSetup::new(
         super::Briefing::new("", super::Server::new("app", "app")),
@@ -141,7 +141,7 @@ fn setup(kind: super::AgentKind) -> super::AgentSetup {
 
 /// A panel for `kind`, in a window, with what it says.
 fn panel_for(
-    kind: super::AgentKind,
+    kind: AgentKind,
     cx: &mut gpui_kit::TestAppContext,
 ) -> (
     gpui_kit::Entity<super::AgentPanel>,
@@ -160,7 +160,7 @@ fn panel_for(
             let setup = setup(kind);
             let panel = cx.new(|cx| super::AgentPanel::new(setup, window, cx));
             cx.subscribe(&panel, move |_, _, event: &super::AgentEvent, _| {
-                heard.borrow_mut().push(event.clone())
+                heard.borrow_mut().push(event.clone());
             })
             .detach();
             *keep.borrow_mut() = Some(panel.clone());
@@ -803,8 +803,7 @@ fn a_scroll_over_a_floating_panel_leaves_the_view_under_it_where_it_was(
     let keep = kept.clone();
     let (_, cx) = cx.add_window_view(
         move |window, cx: &mut gpui_kit::Context<gpui_kit::base::Root>| {
-            let setup =
-                setup(super::AgentKind::Claude).place(super::Place::new(super::Side::Right, true));
+            let setup = setup(AgentKind::Claude).place(super::Place::new(super::Side::Right, true));
             let panel = cx.new(|cx| super::AgentPanel::new(setup, window, cx));
             let view = cx.new(|_| UnderPanel {
                 scroll: gpui_kit::ScrollHandle::new(),
@@ -887,7 +886,7 @@ fn an_app_can_hide_the_switch_or_draw_its_own(cx: &mut gpui_kit::TestAppContext)
 
     seen.borrow_mut().clear();
     panel.update(cx, |panel, cx| {
-        panel.set_general_switch(GeneralSwitch::Hidden, cx)
+        panel.set_general_switch(GeneralSwitch::Hidden, cx);
     });
     cx.run_until_parked();
     assert!(seen.borrow().is_empty(), "hidden draws nothing");
@@ -997,7 +996,7 @@ fn claude_codes_model_and_effort_are_offered_and_a_choice_kept_for_its_next_star
         "as the app kept it"
     );
     panel.update(cx, |panel, cx| {
-        panel.choose(&model, Some("opus".into()), cx)
+        panel.choose(&model, Some("opus".into()), cx);
     });
     assert_eq!(
         *said.borrow(),
@@ -1019,7 +1018,7 @@ fn claude_codes_model_and_effort_are_offered_and_a_choice_kept_for_its_next_star
         .unwrap()
         .clone();
     panel.update(cx, |panel, cx| {
-        panel.choose(&effort, Some("high".into()), cx)
+        panel.choose(&effort, Some("high".into()), cx);
     });
     panel.update(cx, |panel, cx| panel.choose(&model, None, cx));
     assert_eq!(

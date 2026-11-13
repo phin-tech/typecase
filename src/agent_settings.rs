@@ -315,7 +315,7 @@ impl AgentSettings {
                         Button::new(SharedString::from(format!("mcp-remove-{index}")))
                             .ghost()
                             .xsmall()
-                            .icon(gpui_kit::assets::IconName::Close)
+                            .icon(assets::IconName::Close)
                             .tooltip(self.say("Remove"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.remove_server(&name, window, cx);
@@ -372,7 +372,7 @@ impl AgentSettings {
                 h_flex()
                     .justify_between()
                     .gap_2()
-                    .child(div().child(app.title.clone()))
+                    .child(div().child(app.title))
                     .child(
                         Switch::new(SharedString::from(format!("app-{id}")))
                             .checked(on)

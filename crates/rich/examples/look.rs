@@ -9,7 +9,7 @@ fn main() {
     let source = "flowchart TD\n  A[Agent answers] --> B{Has math?}\n  B -->|yes| C[KaTeX]\n  B -->|no| D[Text]\n  C --> E[Panel]\n  D --> E";
     let diagram = typecase_rich::mermaid(source, 14., &colors).unwrap();
     for (name, drawing) in [("math", math), ("diagram", diagram)] {
-        let tree = resvg::usvg::Tree::from_data(&drawing.svg, &Default::default()).unwrap();
+        let tree = usvg::Tree::from_data(&drawing.svg, &Default::default()).unwrap();
         let size = tree.size().to_int_size().scale_by(2.).unwrap();
         let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
         pixmap.fill(resvg::tiny_skia::Color::from_rgba8(30, 31, 34, 255));

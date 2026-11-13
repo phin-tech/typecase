@@ -938,7 +938,7 @@ fn tool(id: &Value, name: &Value, input: &Value) -> Heard {
         .map_or(name, |(_, tool)| tool);
     let input = match input["command"].as_str() {
         Some(command) => command.to_string(),
-        None if input.as_object().is_some_and(|input| input.is_empty()) => String::new(),
+        None if input.as_object().is_some_and(serde_json::Map::is_empty) => String::new(),
         None if input.is_null() => String::new(),
         None => input.to_string(),
     };

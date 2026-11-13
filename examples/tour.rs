@@ -121,7 +121,7 @@ impl Notes {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         // At the first launch, as an app would, once it's drawn so its targets are there.
-        cx.defer_in(window, |this, window, cx| this.start_tour(window, cx));
+        cx.defer_in(window, Notes::start_tour);
         Self {
             notes: vec![
                 note("Groceries", "Eggs, oat milk, coffee, lemons."),
@@ -217,7 +217,7 @@ impl Notes {
             "s" => self.toggle_star(window, cx),
             "l" => self.next_look(cx),
             key @ ("1" | "2" | "3" | "4" | "5") if self.look == HIGHLIGHTER => {
-                self.choose_highlight(key.parse::<usize>().unwrap_or(1) - 1, cx)
+                self.choose_highlight(key.parse::<usize>().unwrap_or(1) - 1, cx);
             }
             _ => {}
         }
@@ -360,7 +360,7 @@ impl Render for Notes {
                                                         color
                                                     })
                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.choose_highlight(at, cx)
+                                                        this.choose_highlight(at, cx);
                                                     }))
                                             },
                                         ),
@@ -380,7 +380,7 @@ impl Render for Notes {
                                             .small()
                                             .label("Take the Tour")
                                             .on_click(cx.listener(|this, _, window, cx| {
-                                                this.start_tour(window, cx)
+                                                this.start_tour(window, cx);
                                             })),
                                     ),
                                 ),
@@ -413,7 +413,7 @@ impl Render for Notes {
                                     .child(div().tour_target("star").child(
                                         Button::new("star").outline().small().label(star).on_click(
                                             cx.listener(|this, _, window, cx| {
-                                                this.toggle_star(window, cx)
+                                                this.toggle_star(window, cx);
                                             }),
                                         ),
                                     )),
@@ -466,8 +466,8 @@ impl Render for Notes {
 }
 
 fn main() {
-    gpui_kit::application().run(|cx| {
-        gpui_kit::init(cx);
+    application().run(|cx| {
+        init(cx);
         theme::init(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -490,7 +490,7 @@ fn main() {
             focus: driven.is_none(),
             ..options
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        open_window(options, cx, |window, cx| {
             cx.new(|cx| Notes::new(window, cx))
         })
         .expect("the window opens");

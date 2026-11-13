@@ -91,7 +91,7 @@ mod tests {
         let heard = said.clone();
         cx.update(|_, cx| {
             cx.observe(&time, move |time, cx| {
-                heard.borrow_mut().push(time.read(cx).text())
+                heard.borrow_mut().push(time.read(cx).text());
             })
             .detach();
         });

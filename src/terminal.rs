@@ -588,9 +588,9 @@ mod tests {
         let heard = said.clone();
         cx.update(|_, cx| {
             cx.subscribe(&scripted, move |_, event: &ScriptedEvent, _| {
-                heard.borrow_mut().push(event.clone())
+                heard.borrow_mut().push(event.clone());
             })
-            .detach()
+            .detach();
         });
         shows(&scripted, "$", cx);
         cx.executor().advance_clock(AT_PROMPT);

@@ -144,9 +144,8 @@ impl DatePrompt {
                         .child(day.to_string())
                 })
         });
-        let cells: Vec<_> = cells.collect();
         let mut rows = Vec::new();
-        let mut cells = cells.into_iter().peekable();
+        let mut cells = cells.peekable();
         while cells.peek().is_some() {
             rows.push(div().flex().children(cells.by_ref().take(7)));
         }
@@ -158,10 +157,13 @@ impl Render for DatePrompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let resolved = self.resolved();
         let shown = resolved.unwrap_or(self.base);
-        let answer = resolved.map_or("not a date yet".to_string(), |date| {
-            let name = WEEKDAYS[date.weekday() as usize];
-            format!("{name} {}", date.to_string().replace('T', " "))
-        });
+        let answer = resolved.map_or_else(
+            || "not a date yet".to_string(),
+            |date| {
+                let name = WEEKDAYS[date.weekday() as usize];
+                format!("{name} {}", date.to_string().replace('T', " "))
+            },
+        );
         let hint = if self.clearable {
             "arrows move  enter set  ctrl-x clear"
         } else {

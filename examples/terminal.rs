@@ -105,11 +105,9 @@ impl Render for Example {
                                 } else {
                                     "Shell"
                                 })
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.toggle_shell(window, cx)
-                                    }),
-                                ),
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_shell(window, cx);
+                                })),
                         ),
                 ),
             )
@@ -126,8 +124,8 @@ impl Render for Example {
 }
 
 fn main() {
-    gpui_kit::application().run(|cx| {
-        gpui_kit::init(cx);
+    application().run(|cx| {
+        init(cx);
         theme::init(cx);
         cx.bind_keys(typecase::terminal::default_key_bindings());
         let options = WindowOptions {
@@ -142,7 +140,7 @@ fn main() {
             }),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        open_window(options, cx, |window, cx| {
             cx.new(|cx| Example::new(window, cx))
         })
         .expect("the window opens");

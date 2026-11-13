@@ -148,7 +148,7 @@ impl RenderOnce for ThemeSwatch {
         let config: Option<Rc<ThemeConfig>> = super::config(&self.name, cx);
         let mode = config.as_ref().map_or(ThemeMode::Light, |theme| theme.mode);
         let colors = config.as_ref().map(|theme| &theme.colors);
-        let pick = |field: fn(&gpui_kit::component::ThemeConfigColors) -> &Option<SharedString>,
+        let pick = |field: fn(&component::ThemeConfigColors) -> &Option<SharedString>,
                     fallback: Hsla| {
             colors.map_or(fallback, |colors| color(field(colors), fallback))
         };
@@ -303,17 +303,14 @@ impl RenderOnce for ThemePicker {
         );
         let row = |ix: usize| {
             let mode = modes[ix];
-            h_flex().flex_wrap().gap_2().children(
-                names[ix]
-                    .iter()
-                    .zip(&grid[ix])
-                    .map(|(name, focus)| {
-                        ThemeSwatch::new(name.clone())
-                            .selected(name == chosen.theme(mode))
-                            .focus_handle(focus.clone())
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .children(names[ix].iter().zip(&grid[ix]).map(|(name, focus)| {
+                    ThemeSwatch::new(name.clone())
+                        .selected(name == chosen.theme(mode))
+                        .focus_handle(focus.clone())
+                }))
         };
         let (light, dark) = (row(0), row(1));
         let pairs: Vec<_> = families(cx)
@@ -339,7 +336,7 @@ impl RenderOnce for ThemePicker {
                             .children(pairs.into_iter().map(|family| {
                                 let selector = format!("theme-family-{}", family.name);
                                 let name = family.name.clone();
-                                div().debug_selector(move || selector.clone()).child(
+                                div().debug_selector(move || selector).child(
                                     Button::new(ElementId::Name(
                                         format!("{}-family-{}", self.id, family.name).into(),
                                     ))

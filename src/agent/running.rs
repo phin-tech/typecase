@@ -349,7 +349,7 @@ impl AgentPanel {
         let queue_moved = next.is_some();
         if let Some((_, message)) = next {
             thread.said.push(Said::You(message.clone()));
-            self.deliver(topic.clone(), message, cx);
+            self.deliver(topic, message, cx);
         }
         self.save(topic);
         if queue_moved {

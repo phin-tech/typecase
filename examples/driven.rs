@@ -52,8 +52,8 @@ impl Render for Counter {
 fn main() {
     let socket = std::env::var("TYPECASE_DRIVER_SOCKET")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/target/driven.sock").to_string());
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
+    application().run(move |cx| {
+        init(cx);
         theme::init(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -66,7 +66,7 @@ fn main() {
             focus: false,
             ..WindowOptions::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        open_window(options, cx, |window, cx| {
             let name = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
             name.update(cx, |name, cx| name.focus(window, cx));
             cx.new(|cx| {

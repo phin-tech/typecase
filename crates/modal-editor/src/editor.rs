@@ -554,7 +554,7 @@ mod tests {
         let selected = view.read_with(cx, |view, cx| {
             view.state.read(cx).selected_text().to_string()
         });
-        cx.update(|_, cx| view.update(cx, |view, cx| view.copy(cx)));
+        cx.update(|_, cx| view.update(cx, ModalEditor::copy));
         let copied = cx.update(|_, cx| cx.read_from_clipboard());
         assert_eq!(copied.and_then(|item| item.text()), Some(selected));
         view.read_with(cx, |view, _| assert_eq!(view.mode(), Mode::Visual));

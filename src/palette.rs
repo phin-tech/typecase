@@ -535,7 +535,7 @@ impl<T: Clone + 'static> CommandPalette<T> {
         let shown = self
             .scopes
             .last()
-            .map_or(0..self.commands().len(), |scope| scope.commands.clone());
+            .map_or_else(|| 0..self.commands().len(), |scope| scope.commands.clone());
         self.found = if self.is_searched() {
             // The app found them, so they show as given.
             shown
@@ -812,7 +812,11 @@ impl<T: Clone + 'static> Render for CommandPalette<T> {
                 .iter()
                 .enumerate()
                 .map(|(index, word)| {
-                    let label = self.chips.get(index).cloned().unwrap_or(word.to_string());
+                    let label = self
+                        .chips
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| word.to_string());
                     div()
                         .id(("palette-chip", index))
                         .debug_selector(move || format!("palette-chip-{index}"))
@@ -1345,7 +1349,7 @@ mod tests {
     fn a_notice_lasts_until_what_is_typed_changes(cx: &mut TestAppContext) {
         let (palette, _, cx) = launcher(cx);
         palette.update(cx, |palette, cx| {
-            palette.set_notice(Some("already done".into()), cx)
+            palette.set_notice(Some("already done".into()), cx);
         });
         cx.simulate_keystrokes("down");
         assert_eq!(
@@ -1433,7 +1437,7 @@ mod tests {
         );
         cx.simulate_keystrokes("down");
         palette.update(cx, |palette, cx| {
-            palette.add_commands(vec![Command::new("lunch", Target::Event(0))], cx)
+            palette.add_commands(vec![Command::new("lunch", Target::Event(0))], cx);
         });
         assert_eq!(labels(&palette, cx).len(), 3);
         cx.simulate_keystrokes("enter");
@@ -1485,7 +1489,7 @@ mod tests {
         };
         cx.simulate_input("?is:open d");
         palette.update(cx, |palette, cx| {
-            palette.set_suggestions(vec!["due:".into(), "done".into()], cx)
+            palette.set_suggestions(vec!["due:".into(), "done".into()], cx);
         });
         assert_eq!(
             palette
@@ -1500,7 +1504,7 @@ mod tests {
             "a key waits for its value"
         );
         palette.update(cx, |palette, cx| {
-            palette.set_suggestions(vec!["due:<fri".into(), "due:>today".into()], cx)
+            palette.set_suggestions(vec!["due:<fri".into(), "due:>today".into()], cx);
         });
         cx.simulate_keystrokes("right right left right tab");
         assert_eq!(query(&palette, cx), "?is:open due:>today ");

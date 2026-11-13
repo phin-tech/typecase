@@ -193,7 +193,7 @@ impl Driver {
             }
             Command::Type(text) => self.step(Step::Type(text), cx).await,
             Command::Shot(path) => self.shot(&path, cx).await,
-            Command::Record { folder, fps } => self.record(folder, fps, cx),
+            Command::Record { folder, fps } => self.record(&folder, fps, cx),
             Command::Stop => self.stop(),
             Command::Windows => self.windows(cx),
             Command::Window(which) => {
@@ -283,11 +283,13 @@ impl Driver {
     fn choose(&self, which: Option<Which>, cx: &mut AsyncApp) -> Result<AnyWindowHandle, String> {
         let windows = cx.update(|cx| cx.windows());
         match which.unwrap_or(Which::Newest) {
-            Which::Newest => windows.last().copied().ok_or("no window is open".into()),
-            Which::At(n) => windows.get(n).copied().ok_or(format!(
-                "there's no window {n}: {} are open, from 0",
-                windows.len()
-            )),
+            Which::Newest => windows
+                .last()
+                .copied()
+                .ok_or_else(|| "no window is open".into()),
+            Which::At(n) => windows.get(n).copied().ok_or_else(|| {
+                format!("there's no window {n}: {} are open, from 0", windows.len())
+            }),
         }
     }
 
@@ -464,11 +466,11 @@ impl Driver {
         Ok(format!("{}×{}", image.width(), image.height()))
     }
 
-    fn record(self: &Rc<Self>, folder: PathBuf, fps: u32, cx: &mut AsyncApp) -> Answer {
+    fn record(self: &Rc<Self>, folder: &Path, fps: u32, cx: &mut AsyncApp) -> Answer {
         if self.is_recording() {
             return Err("already recording; `stop` first".into());
         }
-        std::fs::create_dir_all(&folder)
+        std::fs::create_dir_all(folder)
             .map_err(|error| format!("couldn't make {}: {error}", folder.display()))?;
         let window = self.window(cx)?;
         let (queue, frames_in) = mpsc::channel::<(u32, Arc<RgbaImage>)>();
@@ -477,7 +479,7 @@ impl Driver {
         let writers = (0..3)
             .map(|_| {
                 let frames_in = frames_in.clone();
-                let folder = folder.clone();
+                let folder = folder.to_path_buf();
                 std::thread::spawn(move || -> Result<(), String> {
                     loop {
                         let next = frames_in.lock().map_err(|_| "a writer panicked")?.recv();
@@ -681,10 +683,7 @@ fn typed(character: char) -> Result<Keystroke, String> {
 }
 
 /// The one element a target names; none, or several, says which were there to choose from.
-fn one(
-    mut found: Vec<gpui_kit::test::ElementSnapshot>,
-    what: &str,
-) -> Result<Point<Pixels>, String> {
+fn one(mut found: Vec<test::ElementSnapshot>, what: &str) -> Result<Point<Pixels>, String> {
     match found.len() {
         0 => Err(format!(
             "nothing in the window is {what}; `elements` lists what it observes"

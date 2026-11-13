@@ -175,7 +175,7 @@ pub fn from_config_options(options: &Value) -> Vec<Setting> {
                                     provider: choice.provider.or_else(|| named.clone()),
                                     ..choice
                                 }),
-                        )
+                        );
                     }
                     None => choices.extend(choice_of(choice)),
                 }

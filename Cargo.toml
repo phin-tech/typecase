@@ -18,10 +18,23 @@ license = "Apache-2.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+redundant_imports = "warn"
+unused_qualifications = "warn"
 
+# Clippy's default set, and a few from its stricter groups that point at real waste or a quiet mistake. The rest of
+# `pedantic` is mostly taste, and isn't on. AGENTS.md says how to answer one that fires.
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+# A lint is silenced only by `#[expect(lint, reason = "…")]`, which warns once it no longer fires.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+assigning_clones = "warn"
+needless_collect = "warn"
+needless_pass_by_value = "warn"
+or_fun_call = "warn"
+redundant_clone = "warn"
+semicolon_if_nothing_returned = "warn"
 
 [dependencies]
 typecase-leader = { path = "crates/leader", version = "0.27.0" }

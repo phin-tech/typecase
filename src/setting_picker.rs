@@ -103,6 +103,10 @@ impl EventEmitter<SettingPickerEvent> for SettingPicker {}
 impl SettingPicker {
     /// Lists `setting`'s choices, with its current one on the button. `own` names the agent's own choice, listed
     /// first, for a setting that can be left to the agent, such as "Default".
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "public; taking a reference would break the apps"
+    )]
     pub fn new(
         setting: Setting,
         own: Option<String>,

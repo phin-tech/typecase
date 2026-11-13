@@ -82,7 +82,7 @@ pub struct Acp {
     /// Waiting for a `session/load` to finish replaying what was said, which the panel has already.
     replaying: bool,
     next: u64,
-    asked: std::collections::HashMap<u64, Asked>,
+    asked: HashMap<u64, Asked>,
     /// Messages said before the session was ready.
     held: VecDeque<String>,
     /// The prompt being answered, to cancel.
@@ -235,7 +235,7 @@ impl Acp {
                         let mode = update["currentModeId"].as_str().map(str::to_string);
                         for setting in &mut self.settings {
                             if setting.kind == SettingKind::Mode && mode.is_some() {
-                                setting.current = mode.clone();
+                                setting.current.clone_from(&mode);
                             }
                         }
                         return vec![Heard::Settings(self.settings.clone())];
@@ -380,7 +380,7 @@ impl Acp {
                 SettingKind::Mode => settings::CAREFUL
                     .iter()
                     .find(|mode| offered(mode))
-                    .map(|mode| mode.to_string()),
+                    .map(ToString::to_string),
                 kind if new => self
                     .chosen
                     .of(kind)
@@ -429,7 +429,7 @@ impl Acp {
                     let known = self.tools.get_mut(&id).expect("just found");
                     known.title = Some(call.title.clone());
                     if call.raw_input.is_some() {
-                        known.raw_input = call.raw_input.clone();
+                        known.raw_input.clone_from(&call.raw_input);
                     }
                     if !call.locations.is_empty() {
                         known.locations = call.locations.iter().map(|at| at.path.clone()).collect();
@@ -713,16 +713,16 @@ impl Known {
             self.failed |= fields.status == Some(ToolCallStatus::Failed);
         }
         if fields.title.is_some() {
-            self.title = fields.title.clone();
+            self.title.clone_from(&fields.title);
         }
         if fields.name.is_some() {
-            self.name = fields.name.clone();
+            self.name.clone_from(&fields.name);
         }
         if fields.kind.is_some() {
             self.kind = fields.kind;
         }
         if fields.raw_input.is_some() {
-            self.raw_input = fields.raw_input.clone();
+            self.raw_input.clone_from(&fields.raw_input);
         }
         if let Some(locations) = &fields.locations {
             self.locations = locations.iter().map(|at| at.path.clone()).collect();
@@ -819,7 +819,7 @@ fn input(raw: Option<&Value>) -> String {
     match raw {
         Some(raw) => match raw["command"].as_str() {
             Some(command) => command.to_string(),
-            None if raw.is_null() || raw.as_object().is_some_and(|raw| raw.is_empty()) => {
+            None if raw.is_null() || raw.as_object().is_some_and(serde_json::Map::is_empty) => {
                 String::new()
             }
             None => raw.to_string(),

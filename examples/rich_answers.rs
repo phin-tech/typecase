@@ -33,8 +33,8 @@ flowchart LR
     )
     .unwrap();
     let socket = concat!(env!("CARGO_MANIFEST_DIR"), "/target/rich.sock");
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
+    application().run(move |cx| {
+        init(cx);
         theme::init(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -46,7 +46,7 @@ flowchart LR
             focus: false,
             ..WindowOptions::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        open_window(options, cx, |window, cx| {
             let setup = AgentSetup::new(
                 Briefing::new("", Server::new("app", "app")),
                 folder.clone(),

@@ -1,6 +1,6 @@
 //! Drawing the panel: its header, the conversation showing, and where you type.
 
-use super::slash::SlashLine;
+use super::slash::{SlashKey, SlashLine};
 use super::*;
 
 /// What dragging the panel's edge carries, and draws as nothing, since the edge itself follows the pointer.
@@ -84,7 +84,7 @@ impl AgentPanel {
         let wording = &self.setup.wording;
         let general = self.general;
         let toggle = |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-            this.switch_general(cx)
+            this.switch_general(cx);
         };
         let to_general = wording.say("The conversation about everything", &[]);
         Some(match &self.general_switch {
@@ -164,55 +164,52 @@ impl Render for AgentPanel {
         let edge = self.edge(cx);
         let theme = cx.theme();
         let Place { side, floating } = self.place;
-        let panel =
-            v_flex()
-                .id("agent")
-                .key_context("AgentPanel")
-                .on_action(
-                    cx.listener(|this, _: &SlashUp, window, cx| this.slash_key("up", window, cx)),
-                )
-                .on_action(
-                    cx.listener(|this, _: &SlashDown, window, cx| {
-                        this.slash_key("down", window, cx)
-                    }),
-                )
-                .on_action(cx.listener(|this, _: &SlashChoose, window, cx| {
-                    this.slash_key("enter", window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &SlashClose, window, cx| {
-                    this.slash_key("escape", window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &Recall, window, cx| this.recall(window, cx)))
-                .relative()
-                .h_full()
-                .map(|panel| match self.width {
-                    Some(width) => panel.w(px(width)),
-                    None => panel.w(rems(OWN_WIDTH)),
-                })
-                .flex_none()
-                // Floating, it's over the app's view: a click or scroll on it is the panel's, not that view's under it.
-                .occlude()
-                // Docked too it has a background of its own and keeps to its bounds, so in a narrow window, where the
-                // app's view runs on under it, that view doesn't show through.
-                .bg(theme.background)
-                .overflow_hidden()
-                .border_color(theme.border)
-                .map(|panel| match (floating, side) {
-                    (true, _) => panel.border_1().rounded_lg().shadow_lg(),
-                    (false, Side::Right) => panel.border_l_1(),
-                    (false, Side::Left) => panel.border_r_1(),
-                })
-                .on_drag_move(
-                    cx.listener(|this, event: &DragMoveEvent<Resize>, window, cx| {
-                        this.resize(event, window, cx);
-                    }),
-                )
-                .child(edge)
-                .child(header)
-                .children(pickers)
-                .children(found)
-                .child(conversation)
-                .child(composer);
+        let panel = v_flex()
+            .id("agent")
+            .key_context("AgentPanel")
+            .on_action(cx.listener(|this, _: &SlashUp, window, cx| {
+                this.slash_key(SlashKey::Up, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SlashDown, window, cx| {
+                this.slash_key(SlashKey::Down, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SlashChoose, window, cx| {
+                this.slash_key(SlashKey::Choose, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SlashClose, window, cx| {
+                this.slash_key(SlashKey::Close, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Recall, window, cx| this.recall(window, cx)))
+            .relative()
+            .h_full()
+            .map(|panel| match self.width {
+                Some(width) => panel.w(px(width)),
+                None => panel.w(rems(OWN_WIDTH)),
+            })
+            .flex_none()
+            // Floating, it's over the app's view: a click or scroll on it is the panel's, not that view's under it.
+            .occlude()
+            // Docked too it has a background of its own and keeps to its bounds, so in a narrow window, where the
+            // app's view runs on under it, that view doesn't show through.
+            .bg(theme.background)
+            .overflow_hidden()
+            .border_color(theme.border)
+            .map(|panel| match (floating, side) {
+                (true, _) => panel.border_1().rounded_lg().shadow_lg(),
+                (false, Side::Right) => panel.border_l_1(),
+                (false, Side::Left) => panel.border_r_1(),
+            })
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<Resize>, window, cx| {
+                    this.resize(event, window, cx);
+                }),
+            )
+            .child(edge)
+            .child(header)
+            .children(pickers)
+            .children(found)
+            .child(conversation)
+            .child(composer);
         self.sliding(panel, window)
     }
 }
@@ -806,7 +803,7 @@ impl AgentPanel {
                         event.item_range(),
                         event.checked(),
                         cx,
-                    )
+                    );
                 });
             }
         })
@@ -976,7 +973,7 @@ impl AgentPanel {
                                 .on_click(
                                     move |_, window, cx| {
                                         let _ = panel.update(cx, |panel, cx| {
-                                            panel.edit_queued(number, window, cx)
+                                            panel.edit_queued(number, window, cx);
                                         });
                                     },
                                 )
@@ -1122,7 +1119,7 @@ impl AgentPanel {
         // How far it travels sliding: its width and a little more, so the shadow goes too.
         let travel = self
             .width
-            .unwrap_or(OWN_WIDTH * f32::from(window.rem_size()))
+            .unwrap_or_else(|| OWN_WIDTH * f32::from(window.rem_size()))
             + 24.;
         // Towards its side is out of sight.
         let away = match self.place.side {

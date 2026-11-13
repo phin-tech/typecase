@@ -268,7 +268,7 @@ impl SavedSearches {
         cx.notify();
     }
 
-    fn menu(view: WeakEntity<Self>, at: usize, count: usize, menu: PopupMenu) -> PopupMenu {
+    fn menu(view: &WeakEntity<Self>, at: usize, count: usize, menu: PopupMenu) -> PopupMenu {
         let item = |label: &'static str,
                     run: fn(&mut Self, usize, &mut Window, &mut Context<Self>)| {
             let view = view.clone();
@@ -277,7 +277,7 @@ impl SavedSearches {
             })
         };
         menu.item(item("Rename", |this, at, window, cx| {
-            this.start_renaming(at, window, cx)
+            this.start_renaming(at, window, cx);
         }))
         .separator()
         .item(item("Move Up", |this, at, _, cx| this.move_to(at, at - 1, cx)).disabled(at == 0))
@@ -353,7 +353,7 @@ impl SavedSearches {
                     .whitespace_nowrap()
                     .child(name),
             )
-            .context_menu(move |menu, _, _| Self::menu(view.clone(), at, count, menu))
+            .context_menu(move |menu, _, _| Self::menu(&view, at, count, menu))
             .into_any_element()
     }
 }
@@ -615,7 +615,7 @@ mod tests {
                     SavedSearch::of("Mine", &Filters::from_query("me", &kinds())),
                     cx,
                 );
-            })
+            });
         });
         assert_eq!(names(&list, cx), ["Our API", "Open bugs", "Mine"]);
         assert_eq!(heard.borrow().len(), 4, "a blank name changes nothing");

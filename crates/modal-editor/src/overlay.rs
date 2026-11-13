@@ -96,7 +96,7 @@ fn drawn_row(row: &OverlayRow, height: Pixels) -> impl IntoElement + use<> {
         .whitespace_nowrap()
         .text_color(row.color)
         .when(row.bold, |this| this.font_weight(FontWeight::BOLD))
-        .when_some(row.background, |this, background| this.bg(background))
+        .when_some(row.background, Styled::bg)
         .child(row.text.clone())
 }
 

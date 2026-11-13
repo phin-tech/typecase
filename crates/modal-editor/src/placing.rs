@@ -42,7 +42,7 @@ pub(crate) fn placing_marks(
             };
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 if let Some(top) = top_of(placement.first) {
-                    let bottom = edge(placement.last + 1).unwrap_or(bounds.bottom());
+                    let bottom = edge(placement.last + 1).unwrap_or_else(|| bounds.bottom());
                     let tinted = Bounds::from_corners(
                         point(bounds.left(), top),
                         point(bounds.right(), bottom.max(top)),

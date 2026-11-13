@@ -8,7 +8,7 @@ pub type ChooseAcp = Rc<dyn Fn(&App) -> Option<AcpAgent>>;
 /// What the app kept of what was chosen for each agent, from [`AgentEvent::Chose`].
 pub type ChosenFor = Rc<dyn Fn(&App, AgentKind) -> Chosen>;
 /// The person's own MCP servers, as the app keeps them.
-pub type ReadServers = Rc<dyn Fn(&App) -> Vec<typecase_agent::Server>>;
+pub type ReadServers = Rc<dyn Fn(&App) -> Vec<Server>>;
 /// The folder the agent may read in a conversation, by its topic, as the app has it: [`AgentSetup::reads`].
 pub type ReadFolder = Rc<dyn Fn(&App, Option<&str>) -> Option<PathBuf>>;
 /// Other apps found on this Mac, as the app knows them.
@@ -107,10 +107,7 @@ impl AgentSetup {
 
     /// The person's own MCP servers, as the app keeps them, given to each agent beside the app's. Call
     /// [`AgentPanel::servers_changed`] when they change.
-    pub fn servers(
-        mut self,
-        servers: impl Fn(&App) -> Vec<typecase_agent::Server> + 'static,
-    ) -> Self {
+    pub fn servers(mut self, servers: impl Fn(&App) -> Vec<Server> + 'static) -> Self {
         self.servers = Some(Rc::new(servers));
         self
     }

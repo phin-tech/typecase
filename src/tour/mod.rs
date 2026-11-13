@@ -429,7 +429,7 @@ impl Tour {
         match event.keystroke.key.as_str() {
             "escape" if !modified => self.stop(cx),
             "enter" | "right" if !modified && step.advance == Advance::Next => {
-                self.next(window, cx)
+                self.next(window, cx);
             }
             "left" if !modified => self.back(window, cx),
             _ => return,
@@ -529,7 +529,7 @@ impl Tour {
                                     px(1.6),
                                     seed,
                                     window,
-                                )
+                                );
                             },
                         )
                         .absolute()
@@ -861,7 +861,7 @@ impl Render for Tour {
                                         width,
                                         seed,
                                         window,
-                                    )
+                                    );
                                 },
                             )
                             .size_full(),
@@ -879,7 +879,7 @@ impl Render for Tour {
                                         highlight,
                                         seed,
                                         window,
-                                    )
+                                    );
                                 },
                             )
                             .size_full(),
@@ -991,7 +991,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(move |window, cx: &mut Context<gpui_kit::base::Root>| {
             let tour = cx.new(|cx| make(Tour::new(steps, cx)));
             cx.subscribe(&tour, move |_, _, event: &TourEvent, _| {
-                heard.borrow_mut().push(event.clone())
+                heard.borrow_mut().push(event.clone());
             })
             .detach();
             *kept.borrow_mut() = Some(tour.clone());

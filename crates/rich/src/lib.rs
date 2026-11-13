@@ -77,11 +77,11 @@ pub fn mermaid(source: &str, size: f32, colors: &Colors) -> Result<Drawing, Stri
     theme.font_size = size;
     // The panel's own background shows through.
     theme.background = "transparent".into();
-    theme.primary_color = colors.fill.clone();
-    theme.primary_border_color = colors.border.clone();
-    theme.primary_text_color = colors.foreground.clone();
-    theme.text_color = colors.foreground.clone();
-    theme.line_color = colors.foreground.clone();
+    theme.primary_color.clone_from(&colors.fill);
+    theme.primary_border_color.clone_from(&colors.border);
+    theme.primary_text_color.clone_from(&colors.foreground);
+    theme.text_color.clone_from(&colors.foreground);
+    theme.line_color.clone_from(&colors.foreground);
     // An edge's label sits on the panel, not in a box of Mermaid's own white.
     theme.edge_label_background = "transparent".into();
     let options = mermaid_rs_renderer::RenderOptions {
