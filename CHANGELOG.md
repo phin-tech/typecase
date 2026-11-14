@@ -3,6 +3,15 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.28.2 — 2026-11-14
+
+### Changed
+
+- The filter bar's suggestions are keyed by their label, not their place in the list, so one that re-filters under the
+  pointer keeps its hover and click state. Nothing for an app to change.
+- The `typecase` skill links to the `gpui-kit` and `gpui-kit-design-guides` skills, and says how to size in rems from
+  points. An app that links the skill links those two beside it.
+
 ## 0.28.1 — 2026-11-13
 
 ### Added
