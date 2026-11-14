@@ -1,0 +1,19 @@
+[package]
+name = "typecase-llm"
+description = "Talking to a model over an OpenAI-style API (OpenAI, OpenRouter, Fireworks, a local server) with tools, from an app with no async of its own."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The wire types and the streaming client. Off by default for the rest of OpenAI's surface; `byot` is for the fields a
+# provider adds that the typed structs don't hold, such as OpenRouter's cost in `usage`.
+async-openai = { version = "0.43", default-features = false, features = ["chat-completion", "rustls", "byot"] }
+# The runtime lives in this crate; no tokio type crosses its edge.
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
