@@ -178,7 +178,7 @@ impl Render for FontPicker {
         div().w(rems(14.)).child(
             Select::new(&self.select)
                 .small()
-                .menu_max_h(px(360.))
+                .menu_max_h(rems(360. / 13.))
                 .search_placeholder("Find a font"),
         )
     }

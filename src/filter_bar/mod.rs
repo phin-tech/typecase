@@ -476,7 +476,10 @@ impl FilterBar {
             .enumerate()
             .map(|(index, suggestion)| {
                 h_flex()
-                    .id(("filter-suggestion", index))
+                    .id((
+                        ElementId::from("filter-suggestion"),
+                        suggestion.label.clone(),
+                    ))
                     .debug_selector(move || format!("filter-suggestion-{index}"))
                     .h_7()
                     .px_2()

@@ -8,7 +8,7 @@ pub use typecase_leader::{Binding, Entry, Item, Leader, Menu, Press};
 
 /// How many columns the panel splits its keys into.
 const COLUMNS: usize = 3;
-const COLUMN_WIDTH: f32 = 260.;
+const COLUMN_WIDTH: f32 = 20.;
 
 /// Where the panel sits in the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,7 +43,7 @@ pub fn which_key_for(leader: &str, menu: &Menu, placement: Placement, cx: &App) 
             div()
                 .flex()
                 .flex_col()
-                .w(px(COLUMN_WIDTH))
+                .w(rems(COLUMN_WIDTH))
                 .children(column.iter().map(|item| line(item, cx)))
         })
         .collect();
@@ -101,7 +101,7 @@ fn line(item: &Item, cx: &App) -> Div {
         .gap_3()
         .child(
             div()
-                .w(px(16.))
+                .w(rems(16. / 13.))
                 .text_color(cx.theme().muted_foreground)
                 .child(item.key.to_string()),
         )

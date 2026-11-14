@@ -9,6 +9,14 @@ Phin Tech's Mac apps are Rust on GPUI, through gpui-kit, with the parts they sha
 they're all written to. Typecase's own `AGENTS.md` adds what's only Typecase's (its public API, parts that hold the
 keyboard, its release); a project's `AGENTS.md` wins where it says otherwise.
 
+## Read first
+
+These rules sit on gpui-kit's own guides, which cover what they leave out. When the `gpui-kit` skill is installed, its
+Coding Guides (`references/coding-guides.md`) are the rest of the rules for Rust and state; when the
+`gpui-kit-design-guides` skill is, read its guide before changing anything the person sees (layout, spacing, colour,
+states, overlays, copy). Where they and a rule below differ, the rule below is how Typecase and the apps do it. Without
+the skills, fetch `https://gpui-kit.com/docs/coding-guides.md` and `https://gpui-kit.com/docs/design-guides.md`.
+
 ## 1. Choose what to build with
 
 Reach for the most finished piece that fits, in this order:
@@ -70,7 +78,9 @@ fields happen in constructors, event handlers and named methods.
 
 - Sizes are in rems (`rems(43.)`, `p_2()`, `gap_3()`), so the app's text size scales them. A rem is 13px in every app
   and in Typecase's themes, not the kit's 16, so a size in points is divided by 13. `px` is for hairlines
-  (`h(px(1.))`), geometry measured from layout, and tests. An API that takes `Pixels` gets
+  (`h(px(1.))`), geometry measured from layout, and tests. A width kept as a number is in rems too
+  (`COLUMN_WIDTH: f32 = 20.`, `rems(COLUMN_WIDTH)`), and a size copied from points is written as the division
+  (`rems(360. / 13.)`), so the source shows the points it came from. An API that takes `Pixels` gets
   `rems(..).to_pixels(window.rem_size())`; an offset the app gives takes `impl Into<DefiniteLength>`.
 - Colours and radii come from `cx.theme()`. Default colours come from the theme too, and the app's own are an
   `Option` over them, as Typecase's `CursorColors::from_theme` does.
@@ -80,6 +90,9 @@ fields happen in constructors, event handlers and named methods.
 An element ID comes from what the element shows: a key, a name, or an index into a list that is only ever added to,
 said where it's relied on, as the Agent panel's `Said` says. A position in a list that filters or reorders names a
 different item each time it changes.
+Combine a fixed name with the key when the list is repeated: the filter bar's suggestions are
+`(ElementId::from("filter-suggestion"), label)`, since typing re-filters them. A test selector (`debug_selector`) may
+still use the index.
 
 ### Subscriptions and async
 
