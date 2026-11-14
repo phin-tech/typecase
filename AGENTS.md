@@ -17,8 +17,8 @@ changes wait for a minor version, every crate in the workspace sharing it.
 Read [`.claude/skills/typecase/SKILL.md`](.claude/skills/typecase/SKILL.md) before writing or reviewing Rust here. It
 holds the rules Typecase shares with its apps: render reads, sizes and colours, identity, subscriptions and async,
 Rust, tests, comments and lints, with Typecase's code as the examples. It's also the `typecase` skill the apps use, so
-a rule that changes there changes for them; link it into `~/.claude/skills` to use it outside this checkout. What
-follows is Typecase's own.
+a rule that changes there changes for them; link it into `~/.claude/skills` to use it outside this checkout. It builds
+on the `gpui-kit` and `gpui-kit-design-guides` skills beside it, which it links to. What follows is Typecase's own.
 
 ### Parts that hold the keyboard
 

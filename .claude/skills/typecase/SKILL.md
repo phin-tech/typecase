@@ -11,11 +11,16 @@ keyboard, its release); a project's `AGENTS.md` wins where it says otherwise.
 
 ## Read first
 
-These rules sit on gpui-kit's own guides, which cover what they leave out. When the `gpui-kit` skill is installed, its
-Coding Guides (`references/coding-guides.md`) are the rest of the rules for Rust and state; when the
-`gpui-kit-design-guides` skill is, read its guide before changing anything the person sees (layout, spacing, colour,
-states, overlays, copy). Where they and a rule below differ, the rule below is how Typecase and the apps do it. Without
-the skills, fetch `https://gpui-kit.com/docs/coding-guides.md` and `https://gpui-kit.com/docs/design-guides.md`.
+These rules sit on gpui-kit's own guides, which cover what they leave out:
+
+- [`gpui-kit`](../gpui-kit/SKILL.md): its [Coding Guides](../gpui-kit/references/coding-guides.md) are the rest of the
+  rules for Rust and state, and its component catalog and GPUI references are where to look an API up.
+- [`gpui-kit-design-guides`](../gpui-kit-design-guides/SKILL.md): read its
+  [guide](../gpui-kit-design-guides/references/design-guides.md) before changing anything the person sees (layout,
+  spacing, colour, states, overlays, copy).
+
+Where they and a rule below differ, the rule below is how Typecase and the apps do it. In an app where they aren't
+installed, fetch `https://gpui-kit.com/docs/coding-guides.md` and `https://gpui-kit.com/docs/design-guides.md`.
 
 ## 1. Choose what to build with
 
