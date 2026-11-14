@@ -4,7 +4,7 @@
 //! The reviewer prompt is adapted from AgentRun's `REVIEWER.md` (Apache-2.0), kept in Red Pen's docs.
 //!
 //! `OPENROUTER_API_KEY=… cargo run -p typecase-llm --example review -- <repo> <base> <head> <model>@<lens>…`
-//! lenses: `general`, `tests`, `contracts`. The change is `git diff <base> <head>` in `<repo>`.
+//! lenses: `general`, `tests`, `contracts`. `<base>` is the merge-base; the change is `git diff <base> <head>` in `<repo>`.
 
 use std::{path::PathBuf, process::Command, thread};
 
@@ -75,11 +75,11 @@ impl Repo {
         }
         match name {
             "diff" => {
-                let range = format!("{base}...{head}");
+                // `base` is the merge-base, so this is the change.
                 if path.is_empty() {
-                    self.run("git", &["diff", "-U8", &range])
+                    self.run("git", &["diff", "-U8", base, head])
                 } else {
-                    self.run("git", &["diff", "-U8", &range, "--", &path])
+                    self.run("git", &["diff", "-U8", base, head, "--", &path])
                 }
             }
             "read_file" => {
