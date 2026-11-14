@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Fixed
+
+- oh-my-pi, given a folder to read, is asked for `read`, `grep` and `find`, not `ls` too: it has no `ls` and refused to
+  start (`Unknown tool in --tools: ls`), so an app that reviewed a pull request through it, as `redpen review` does,
+  failed at once. Nothing for an app to change.
+
 ## 0.28.2 — 2026-11-14
 
 ### Changed

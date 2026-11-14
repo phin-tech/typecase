@@ -249,7 +249,7 @@ impl Briefing {
     /// Lets the agent read `folder`, an absolute path, with its own tools, beside the app's, such as the checkout of
     /// the pull request it's asked about. It's given only the tools that read: Claude Code its `Read`, `Grep` and
     /// `Glob`, with the folder added to the ones it works in (`--add-dir`); Pi and Pi in Go their `read`, `grep`,
-    /// `find` and `ls`, and told where the folder is; oh-my-pi the same over ACP. An ACP agent works in the folder,
+    /// `find` and `ls`, and told where the folder is; oh-my-pi the same but for `ls`, which it has none of, over ACP. An ACP agent works in the folder,
     /// and is allowed what it asks to read or search there, and still refused anything that changes a file or runs a
     /// command. Nothing is written into the folder.
     pub fn reads(mut self, folder: impl Into<std::path::PathBuf>) -> Self {
@@ -468,7 +468,7 @@ impl AgentKind {
                 format!(
                     "--tools={}",
                     if reads.is_some() {
-                        PI_READS.join(",")
+                        OMP_READS.join(",")
                     } else {
                         String::new()
                     }
@@ -621,9 +621,13 @@ impl AgentKind {
 /// Claude Code's tools that read files and change nothing, given with a folder to read.
 const CLAUDE_READS: [&str; 3] = ["Read", "Grep", "Glob"];
 
-/// Pi's tools that read files and change nothing, as its `--help` gives them for read-only use; Pi in Go and oh-my-pi
-/// name theirs the same.
+/// Pi's tools that read files and change nothing, as its `--help` gives them for read-only use; Pi in Go names theirs
+/// the same.
 const PI_READS: [&str; 4] = ["read", "grep", "find", "ls"];
+
+/// oh-my-pi's: it has no `ls`, and refuses to start when `--tools` names a tool it doesn't have (`Unknown tool in
+/// --tools: ls`), as 18.8.5 does.
+const OMP_READS: [&str; 3] = ["read", "grep", "find"];
 
 /// Talking to an agent, whatever its protocol: the line protocols need nothing kept, and ACP needs its [`acp::Acp`].
 #[derive(Debug)]
@@ -1347,7 +1351,7 @@ mod tests {
         }
         assert_eq!(
             started(AgentKind::Omp, false),
-            "omp acp --tools=read,grep,find,ls --append-system-prompt=Be brief."
+            "omp acp --tools=read,grep,find --append-system-prompt=Be brief."
         );
     }
 
