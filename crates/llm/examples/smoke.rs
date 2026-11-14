@@ -4,7 +4,7 @@
 //! `PROVIDER=fireworks FIREWORKS_API_KEY=… cargo run -p typecase-llm --example smoke -- accounts/fireworks/models/…`
 
 use serde_json::json;
-use typecase_llm::{Client, Limits, Message, Provider, Request, Tool, ToolCall};
+use typecase_llm::{Client, Limits, Provider, Request, Tool, Toolbox};
 
 fn main() {
     let model = std::env::args().nth(1).expect("a model id");
@@ -19,21 +19,18 @@ fn main() {
         "Reads a file in the repository.",
         json!({"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}),
     );
+    let tools = Toolbox::new(vec![read], |name, arguments| {
+        println!("tool call: {name} {arguments}");
+        "# Demo\nA tiny repository used to test tool calling.".to_string()
+    });
     let request = Request::new(
         model,
-        vec![Message::User(
-            "Call read_file on README.md, then say in one sentence what it holds.".into(),
-        )],
+        "Call read_file on README.md, then say in one sentence what it holds.",
     )
-    .tools(vec![read])
     .max_tokens(300);
-    let mut tools = |call: &ToolCall| {
-        println!("tool call: {} {}", call.name, call.arguments);
-        "# Demo\nA tiny repository used to test tool calling.".to_string()
-    };
     let outcome = client
-        .run(request, &mut tools, &Limits::default().max_tool_calls(3))
+        .run(request, &tools, &Limits::default().max_tool_calls(3))
         .expect("a run");
-    println!("{:?}: {:?}", outcome.stop, outcome.answer);
+    println!("{:?}: {}", outcome.stop, outcome.answer);
     println!("{} tool calls, {:?}", outcome.tool_calls, outcome.usage);
 }

@@ -10,10 +10,13 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-# The wire types and the streaming client. Off by default for the rest of OpenAI's surface; `byot` is for the fields a
-# provider adds that the typed structs don't hold, such as OpenRouter's cost in `usage`.
-async-openai = { version = "0.43", default-features = false, features = ["chat-completion", "rustls", "byot"] }
+# The providers, the model catalog and the agent loop, with the hooks that cap and gate a run.
+rig-core = { version = "0.46", features = ["reqwest"] }
+rig-agent = { version = "0.46", default-features = false }
 # The runtime lives in this crate; no tokio type crosses its edge.
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+rig-agent = { version = "0.46", default-features = false, features = ["test-utils"] }

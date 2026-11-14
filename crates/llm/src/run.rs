@@ -1,49 +1,169 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use crate::{
-    client::{Chat, Client, Error},
-    message::{Message, Request, ToolCall, Usage},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
-/// What answers the model's tool calls. The app's own, kept to what it allows: a call it doesn't know is its to refuse
-/// in the text it returns.
-pub trait Tools {
-    fn call(&mut self, call: &ToolCall) -> String;
-}
+use rig_agent::{
+    AgentBuilder,
+    agent::{
+        AgentHook, CompletionCallAction, CompletionCallEvent, DispatchAction, DispatchEvent,
+        HookContext, OutcomeAction, OutcomeEvent,
+    },
+};
+use rig_core::{
+    DynModel,
+    completion::{Effort as RigEffort, GenerationOptions, Reasoning},
+    effect::EffectKind,
+    message::ToolName,
+    operation::Completion,
+    providers::openrouter::extension::OpenRouterExt,
+    tool::{DynamicTool, ToolOutput},
+};
+use serde_json::Value;
 
-impl<F: FnMut(&ToolCall) -> String> Tools for F {
-    fn call(&mut self, call: &ToolCall) -> String {
-        self(call)
-    }
-}
+use crate::client::{Client, Error};
 
-/// What stops a run short.
-#[derive(Debug)]
+/// A function the model may call, its arguments described by a JSON Schema.
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
-pub struct Limits<'a> {
-    /// Tool calls answered in all; the run stops asking after this many.
-    pub max_tool_calls: usize,
-    /// Set from another thread to stop the run before its next call to the model.
-    pub cancel: Option<&'a AtomicBool>,
+pub struct Tool {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
 }
 
-impl Default for Limits<'_> {
-    fn default() -> Self {
-        Limits {
-            max_tool_calls: 30,
-            cancel: None,
+impl Tool {
+    pub fn new(name: impl Into<String>, description: impl Into<String>, parameters: Value) -> Tool {
+        Tool {
+            name: name.into(),
+            description: description.into(),
+            parameters,
         }
     }
 }
 
-impl<'a> Limits<'a> {
+/// What answers a tool call, given its name and the JSON text of its arguments.
+type Answer = Arc<dyn Fn(&str, &str) -> String + Send + Sync>;
+
+/// The tools a run offers and what answers them. The app's own, kept to what it allows: a call it doesn't want is
+/// its to refuse in the text it returns. The answerer is shared, so it must be `Send + Sync`.
+#[derive(Clone)]
+pub struct Toolbox {
+    tools: Vec<Tool>,
+    answer: Answer,
+}
+
+impl Toolbox {
+    /// `answer` is given a tool's name and the JSON text of its arguments, and returns what the model is told.
+    pub fn new(
+        tools: Vec<Tool>,
+        answer: impl Fn(&str, &str) -> String + Send + Sync + 'static,
+    ) -> Toolbox {
+        Toolbox {
+            tools,
+            answer: Arc::new(answer),
+        }
+    }
+
+    /// No tools: the model answers from the prompt alone.
+    pub fn none() -> Toolbox {
+        Toolbox::new(Vec::new(), |_, _| String::new())
+    }
+}
+
+/// How hard a reasoning model is asked to think.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+}
+
+/// One run: a prompt to a model, with the tools it may use.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Request {
+    pub model: String,
+    pub system: Option<String>,
+    pub prompt: String,
+    pub effort: Option<Effort>,
+    pub max_tokens: Option<u64>,
+}
+
+impl Request {
+    pub fn new(model: impl Into<String>, prompt: impl Into<String>) -> Request {
+        Request {
+            model: model.into(),
+            system: None,
+            prompt: prompt.into(),
+            effort: None,
+            max_tokens: None,
+        }
+    }
+
+    pub fn system(mut self, system: impl Into<String>) -> Self {
+        self.system = Some(system.into());
+        self
+    }
+
+    pub fn effort(mut self, effort: Effort) -> Self {
+        self.effort = Some(effort);
+        self
+    }
+
+    /// The most the model may write in one turn.
+    pub fn max_tokens(mut self, max_tokens: u64) -> Self {
+        self.max_tokens = Some(max_tokens);
+        self
+    }
+}
+
+/// What stops a run short.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Limits {
+    /// Tool calls run in all; past it a call is skipped and the model is told to answer with what it has.
+    pub max_tool_calls: usize,
+    /// Model calls in all, the first included.
+    pub max_turns: usize,
+    /// Set from another thread to stop the run before its next model or tool call.
+    pub cancel: Arc<AtomicBool>,
+    /// How long the whole run may take.
+    pub timeout: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_tool_calls: 30,
+            max_turns: 40,
+            cancel: Arc::new(AtomicBool::new(false)),
+            timeout: Duration::from_secs(900),
+        }
+    }
+}
+
+impl Limits {
     pub fn max_tool_calls(mut self, max: usize) -> Self {
         self.max_tool_calls = max;
         self
     }
 
-    pub fn cancel(mut self, cancel: &'a AtomicBool) -> Self {
-        self.cancel = Some(cancel);
+    pub fn max_turns(mut self, max: usize) -> Self {
+        self.max_turns = max;
+        self
+    }
+
+    pub fn cancel(mut self, cancel: Arc<AtomicBool>) -> Self {
+        self.cancel = cancel;
+        self
+    }
+
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
         self
     }
 }
@@ -53,23 +173,94 @@ impl<'a> Limits<'a> {
 pub enum Stop {
     /// The model answered in words.
     Answered,
-    /// The model was still asking for tools at `max_tool_calls`; it was asked once more, with none, to answer.
+    /// `max_tool_calls` was reached; the model was told to answer with what it had.
     CallsRanOut,
     /// `Limits::cancel` was set.
     Cancelled,
 }
 
+/// What a run used.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// In dollars, where the provider says (OpenRouter does); otherwise `None`.
+    pub cost: Option<f64>,
+}
+
 /// What a run came to.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Outcome {
-    /// The model's last words, if it said any.
-    pub answer: Option<String>,
+    /// The model's last words, empty if it said none.
+    pub answer: String,
     pub stop: Stop,
-    /// The conversation, ending with the answer.
-    pub messages: Vec<Message>,
     pub tool_calls: usize,
     pub usage: Usage,
+}
+
+/// What the hook counts for the run it was made for.
+#[derive(Default)]
+struct Tally {
+    tool_calls: usize,
+    skipped: usize,
+    cost: Option<f64>,
+}
+
+struct Guard {
+    max_tool_calls: usize,
+    cancel: Arc<AtomicBool>,
+    tally: Arc<Mutex<Tally>>,
+}
+
+impl Guard {
+    fn tally(&self) -> std::sync::MutexGuard<'_, Tally> {
+        self.tally
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl AgentHook for Guard {
+    async fn on_completion_call(
+        &self,
+        _: &HookContext,
+        _: CompletionCallEvent<'_>,
+    ) -> CompletionCallAction {
+        if self.cancel.load(Ordering::Relaxed) {
+            return CompletionCallAction::stop("cancelled");
+        }
+        CompletionCallAction::continue_run()
+    }
+
+    async fn on_dispatch(&self, _: &HookContext, event: DispatchEvent<'_>) -> DispatchAction {
+        if !matches!(event.kind, EffectKind::ToolCall { .. }) {
+            return DispatchAction::proceed();
+        }
+        if self.cancel.load(Ordering::Relaxed) {
+            return DispatchAction::stop("cancelled");
+        }
+        let mut tally = self.tally();
+        if tally.tool_calls >= self.max_tool_calls {
+            tally.skipped += 1;
+            return DispatchAction::skip(
+                "Not run: the tool-call limit is reached. Answer with what you have.",
+            );
+        }
+        tally.tool_calls += 1;
+        DispatchAction::proceed()
+    }
+
+    async fn on_outcome(&self, _: &HookContext, event: OutcomeEvent<'_>) -> OutcomeAction {
+        if let Some(response) = event.completion()
+            && let Some(cost) = response.extras_lossy::<OpenRouterExt>().cost
+        {
+            let mut tally = self.tally();
+            tally.cost = Some(tally.cost.unwrap_or(0.0) + cost);
+        }
+        OutcomeAction::proceed()
+    }
 }
 
 impl Client {
@@ -77,205 +268,240 @@ impl Client {
     pub fn run(
         &self,
         request: Request,
-        tools: &mut dyn Tools,
-        limits: &Limits<'_>,
+        tools: &Toolbox,
+        limits: &Limits,
     ) -> Result<Outcome, Error> {
-        run(self, request, tools, limits)
+        let model = self.openai.chat(request.model.clone());
+        drive(&self.runtime, model, request, tools, limits)
     }
 }
 
-pub(crate) fn run(
-    chat: &dyn Chat,
-    mut request: Request,
-    tools: &mut dyn Tools,
-    limits: &Limits<'_>,
-) -> Result<Outcome, Error> {
-    let mut usage = Usage::default();
-    let mut answered = 0;
-    let cancelled = || limits.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
-    loop {
-        if cancelled() {
-            return Ok(finish(request, None, Stop::Cancelled, answered, usage));
-        }
-        let reply = chat.complete(&request)?;
-        usage.add(reply.usage);
-        if reply.tool_calls.is_empty() {
-            request.messages.push(Message::Assistant {
-                content: reply.content.clone(),
-                tool_calls: Vec::new(),
-            });
-            return Ok(finish(
-                request,
-                reply.content,
-                Stop::Answered,
-                answered,
-                usage,
-            ));
-        }
-        request.messages.push(Message::Assistant {
-            content: reply.content,
-            tool_calls: reply.tool_calls.clone(),
-        });
-        for call in &reply.tool_calls {
-            let content = if answered >= limits.max_tool_calls {
-                "Not run: the tool-call limit is reached. Answer with what you have.".to_string()
-            } else {
-                answered += 1;
-                tools.call(call)
-            };
-            request.messages.push(Message::Tool {
-                id: call.id.clone(),
-                content,
-            });
-        }
-        if answered >= limits.max_tool_calls {
-            // One more turn with no tools offered, so the model has to put what it found into words.
-            request.tools.clear();
-            let last = chat.complete(&request)?;
-            usage.add(last.usage);
-            request.messages.push(Message::Assistant {
-                content: last.content.clone(),
-                tool_calls: Vec::new(),
-            });
-            return Ok(finish(
-                request,
-                last.content,
-                Stop::CallsRanOut,
-                answered,
-                usage,
-            ));
-        }
-    }
-}
-
-fn finish(
+/// The run itself, on any model; `Client::run` gives it a provider's and the tests a scripted one.
+fn drive(
+    runtime: &tokio::runtime::Runtime,
+    model: impl Into<DynModel<Completion>>,
     request: Request,
-    answer: Option<String>,
-    stop: Stop,
-    tool_calls: usize,
-    usage: Usage,
-) -> Outcome {
-    Outcome {
-        answer,
-        stop,
-        messages: request.messages,
-        tool_calls,
-        usage,
+    tools: &Toolbox,
+    limits: &Limits,
+) -> Result<Outcome, Error> {
+    {
+        let tally = Arc::new(Mutex::new(Tally::default()));
+        let guard = Guard {
+            max_tool_calls: limits.max_tool_calls,
+            cancel: Arc::clone(&limits.cancel),
+            tally: Arc::clone(&tally),
+        };
+        let mut options = GenerationOptions::default();
+        options.reasoning = request.effort.map(|effort| {
+            Reasoning::Effort(match effort {
+                Effort::Low => RigEffort::Low,
+                Effort::Medium => RigEffort::Medium,
+                Effort::High => RigEffort::High,
+            })
+        });
+        let mut builder = AgentBuilder::new(model)
+            .options(options)
+            .dynamic_tools(dynamic_tools(tools))
+            .add_hook(guard);
+        if let Some(system) = request.system {
+            builder = builder.preamble(system);
+        }
+        if let Some(max) = request.max_tokens {
+            builder = builder.max_tokens(max);
+        }
+        let agent = builder.build();
+        let timeout = limits.timeout;
+        let result = runtime.block_on(async {
+            tokio::time::timeout(
+                timeout,
+                agent.prompt(request.prompt).max_turns(limits.max_turns),
+            )
+            .await
+        });
+        let cancelled = limits.cancel.load(Ordering::Relaxed);
+        let tally = tally
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let response = match result {
+            Ok(Ok(response)) => response,
+            _ if cancelled => {
+                return Ok(Outcome {
+                    answer: String::new(),
+                    stop: Stop::Cancelled,
+                    tool_calls: tally.tool_calls,
+                    usage: Usage {
+                        cost: tally.cost,
+                        ..Usage::default()
+                    },
+                });
+            }
+            Ok(Err(error)) => return Err(Error::Provider(error.to_string())),
+            Err(_) => return Err(Error::Provider("the run took too long".to_string())),
+        };
+        let usage = response.usage();
+        Ok(Outcome {
+            answer: response.output(),
+            stop: if tally.skipped > 0 {
+                Stop::CallsRanOut
+            } else {
+                Stop::Answered
+            },
+            tool_calls: tally.tool_calls,
+            usage: Usage {
+                input_tokens: usage.input_tokens.unwrap_or(0),
+                output_tokens: usage.output_tokens.unwrap_or(0),
+                cost: tally.cost,
+            },
+        })
     }
+}
+
+fn dynamic_tools(tools: &Toolbox) -> Vec<DynamicTool> {
+    tools
+        .tools
+        .iter()
+        .filter_map(|tool| {
+            let name = tool.name.clone();
+            let answer = Arc::clone(&tools.answer);
+            Some(DynamicTool::new(
+                ToolName::new(tool.name.clone()).ok()?,
+                tool.description.clone(),
+                tool.parameters.clone(),
+                move |arguments: Value| {
+                    let name = name.clone();
+                    let answer = Arc::clone(&answer);
+                    Box::pin(async move {
+                        let text = tokio::task::spawn_blocking(move || {
+                            answer(&name, &arguments.to_string())
+                        })
+                        .await
+                        .unwrap_or_else(|error| format!("the tool failed: {error}"));
+                        Ok(ToolOutput::from(text))
+                    })
+                },
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
+    use rig_core::test_utils::{MockCompletionModel, MockTurn};
     use serde_json::json;
 
     use super::*;
-    use crate::message::{Reply, Tool};
 
-    /// Answers with the replies it was given, in order, and keeps the requests it was sent.
-    struct Script {
-        replies: RefCell<Vec<Reply>>,
-        seen: RefCell<Vec<usize>>,
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
     }
 
-    impl Script {
-        fn new(replies: Vec<Reply>) -> Script {
-            Script {
-                replies: RefCell::new(replies.into_iter().rev().collect()),
-                seen: RefCell::new(Vec::new()),
-            }
-        }
-    }
-
-    impl Chat for Script {
-        fn complete(&self, request: &Request) -> Result<Reply, Error> {
-            self.seen.borrow_mut().push(request.tools.len());
-            Ok(self.replies.borrow_mut().pop().expect("a reply left"))
-        }
-    }
-
-    fn asks(id: &str) -> Reply {
-        Reply::from_json(
-            &json!({"choices": [{"finish_reason": "tool_calls", "message": {
-            "content": null,
-            "tool_calls": [{"id": id, "type": "function",
-                "function": {"name": "read", "arguments": "{\"path\":\"a.rs\"}"}}],
-        }}], "usage": {"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.001}}),
-        )
-        .expect("a reply")
-    }
-
-    fn says(text: &str) -> Reply {
-        Reply::from_json(&json!({"choices": [{"finish_reason": "stop",
-            "message": {"content": text}}], "usage": {"prompt_tokens": 5, "completion_tokens": 3}}))
-        .expect("a reply")
-    }
-
-    fn request() -> Request {
-        Request::new("m", vec![Message::User("review".into())]).tools(vec![Tool::new(
+    fn read_tool() -> Tool {
+        Tool::new(
             "read",
             "reads a file",
-            json!({"type": "object"}),
-        )])
+            json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        )
+    }
+
+    fn call(id: &str) -> MockTurn {
+        MockTurn::tool_call(id, "read", json!({"path": "a.rs"}))
+    }
+
+    /// A toolbox that records the arguments it was called with.
+    fn recording() -> (Toolbox, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let tools = Toolbox::new(vec![read_tool()], move |name, arguments| {
+            log.lock()
+                .expect("the log")
+                .push(format!("{name} {arguments}"));
+            "file text".to_string()
+        });
+        (tools, seen)
     }
 
     #[test]
     fn a_tool_call_is_answered_and_the_model_goes_on() {
-        let script = Script::new(vec![asks("1"), says("done")]);
-        let mut seen = Vec::new();
-        let mut tools = |call: &ToolCall| {
-            seen.push(call.arguments.clone());
-            "file text".to_string()
-        };
-        let outcome = run(&script, request(), &mut tools, &Limits::default()).expect("a run");
-        assert_eq!(outcome.answer.as_deref(), Some("done"));
+        let model = MockCompletionModel::from_turns([call("1"), MockTurn::text("done")]);
+        let (tools, seen) = recording();
+        let outcome = drive(
+            &runtime(),
+            model,
+            Request::new("m", "review"),
+            &tools,
+            &Limits::default(),
+        )
+        .expect("a run");
+        assert_eq!(outcome.answer, "done");
         assert_eq!(outcome.stop, Stop::Answered);
         assert_eq!(outcome.tool_calls, 1);
-        assert_eq!(seen, vec!["{\"path\":\"a.rs\"}".to_string()]);
-        assert_eq!(outcome.usage.prompt_tokens, 15);
-        assert_eq!(outcome.usage.cost, Some(0.001));
-        assert!(matches!(
-            &outcome.messages[2],
-            Message::Tool { id, content } if id == "1" && content == "file text"
-        ));
-    }
-
-    #[test]
-    fn at_the_limit_the_model_is_asked_once_more_with_no_tools() {
-        let script = Script::new(vec![asks("1"), says("so far")]);
-        let mut tools = |_: &ToolCall| "x".to_string();
-        let limits = Limits::default().max_tool_calls(1);
-        let outcome = run(&script, request(), &mut tools, &limits).expect("a run");
-        assert_eq!(outcome.stop, Stop::CallsRanOut);
-        assert_eq!(outcome.answer.as_deref(), Some("so far"));
-        assert_eq!(outcome.tool_calls, 1);
-        assert_eq!(*script.seen.borrow(), vec![1, 0]);
-    }
-
-    #[test]
-    fn a_cancelled_run_never_calls_the_model() {
-        let script = Script::new(Vec::new());
-        let cancel = AtomicBool::new(true);
-        let mut tools = |_: &ToolCall| String::new();
-        let limits = Limits::default().cancel(&cancel);
-        let outcome = run(&script, request(), &mut tools, &limits).expect("a run");
-        assert_eq!(outcome.stop, Stop::Cancelled);
-        assert!(script.seen.borrow().is_empty());
-    }
-
-    #[test]
-    fn effort_is_asked_for_the_way_the_provider_takes_it() {
-        use crate::{
-            Effort,
-            client::{Dialect, body},
-        };
-        let request = request().effort(Effort::High);
-        assert_eq!(body(&request, Dialect::OpenAi)["reasoning_effort"], "high");
         assert_eq!(
-            body(&request, Dialect::OpenRouter)["reasoning"]["effort"],
-            "high"
+            *seen.lock().expect("the log"),
+            vec![r#"read {"path":"a.rs"}"#.to_string()]
         );
-        assert!(body(&request, Dialect::Plain).get("reasoning").is_none());
+    }
+
+    #[test]
+    fn past_the_limit_a_call_is_skipped_and_the_model_answers_with_what_it_has() {
+        let model =
+            MockCompletionModel::from_turns([call("1"), call("2"), MockTurn::text("so far")]);
+        let (tools, seen) = recording();
+        let limits = Limits::default().max_tool_calls(1);
+        let outcome = drive(
+            &runtime(),
+            model,
+            Request::new("m", "review"),
+            &tools,
+            &limits,
+        )
+        .expect("a run");
+        assert_eq!(outcome.stop, Stop::CallsRanOut);
+        assert_eq!(outcome.answer, "so far");
+        assert_eq!(outcome.tool_calls, 1);
+        assert_eq!(seen.lock().expect("the log").len(), 1);
+    }
+
+    #[test]
+    fn a_cancelled_run_calls_nothing() {
+        let model = MockCompletionModel::from_turns([call("1"), MockTurn::text("done")]);
+        let (tools, seen) = recording();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let limits = Limits::default().cancel(cancel);
+        let outcome = drive(
+            &runtime(),
+            model,
+            Request::new("m", "review"),
+            &tools,
+            &limits,
+        )
+        .expect("a run");
+        assert_eq!(outcome.stop, Stop::Cancelled);
+        assert!(seen.lock().expect("the log").is_empty());
+    }
+
+    #[test]
+    fn tokens_are_totalled_across_turns() {
+        use rig_core::completion::Usage as Used;
+        let model = MockCompletionModel::from_turns([
+            call("1").with_usage(Used::new().input_tokens(10).output_tokens(2)),
+            MockTurn::text("done").with_usage(Used::new().input_tokens(5).output_tokens(3)),
+        ]);
+        let (tools, _) = recording();
+        let outcome = drive(
+            &runtime(),
+            model,
+            Request::new("m", "review"),
+            &tools,
+            &Limits::default(),
+        )
+        .expect("a run");
+        assert_eq!(
+            (outcome.usage.input_tokens, outcome.usage.output_tokens),
+            (15, 5)
+        );
+        assert_eq!(outcome.usage.cost, None);
     }
 }

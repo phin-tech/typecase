@@ -8,7 +8,7 @@ them from the tag of the same name, `v0.14.0`.
 ### Added
 
 - `typecase-llm`: a model over an OpenAI-style API (OpenAI, OpenRouter, Fireworks, a local server) with tools, on
-  `async-openai`. `Client::run` calls the model, answers its tool calls through the app's own `Tools`, stops at a call
+  `rig-agent`. `Client::run` calls the model, answers its tool calls through the app's own `Toolbox`, stops at a call
   limit or a cancel flag, and totals the tokens and, where the provider says, the cost. Its runtime is inside the
   crate, so an app takes no tokio. Nothing for an app to change.
 
