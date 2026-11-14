@@ -4,7 +4,7 @@
 //! The reviewer prompt is adapted from AgentRun's `REVIEWER.md` (Apache-2.0), kept in Red Pen's docs.
 //!
 //! `OPENROUTER_API_KEY=… cargo run -p typecase-llm --example review -- <repo> <base> <head> <model>@<lens>…`
-//! lenses: `general`, `tests`, `contracts`. `<base>` is the merge-base; the change is `git diff <base> <head>` in `<repo>`.
+//! lenses: `general`, `concurrency`, `contracts`, `tests`, `security`, `removed`. `<base>` is the merge-base; the change is `git diff <base> <head>` in `<repo>`.
 
 use std::{path::PathBuf, process::Command, thread};
 
@@ -15,11 +15,20 @@ const SYSTEM: &str = include_str!("review_prompt.md");
 
 fn lens(name: &str) -> &'static str {
     match name {
-        "tests" => {
-            "Your lens: the tests and docs. Do the new tests fail if the behavior breaks? Does any doc line promise something the code doesn't do?"
+        "concurrency" => {
+            "Your lens: concurrency and state. Two callers at once, a second call, a cancel, a step that fails halfway, shared or global state, lifetimes and ordering. Name the interleaving or order of events that breaks it."
         }
         "contracts" => {
-            "Your lens: contracts and callers. What other code, and what clients or proxies, depend on what changed? Look for the other side of every promise."
+            "Your lens: contracts and callers. What other code, other files, docs, clients or proxies depend on what changed. Find the other side of every promise (a returned shape, a header, an error, a text another file parses) and read it."
+        }
+        "tests" => {
+            "Your lens: the tests and docs. Would the new or changed tests fail if the behavior broke? Does one still assert the old behavior? Does a doc line promise something the code doesn't do?"
+        }
+        "security" => {
+            "Your lens: security and trust. Input that crosses a trust boundary, identity or permission taken from the wrong place, secrets, injection, unsafe memory or resource handling, and what an attacker or a malformed input does."
+        }
+        "removed" => {
+            "Your lens: removed and changed behavior. What the code used to do that it no longer does, callers that relied on it, and anything deleted or renamed that something else still uses."
         }
         _ => "Your lens: whatever you judge most likely to be wrong.",
     }
