@@ -11,6 +11,13 @@ them from the tag of the same name, `v0.14.0`.
   elements, given `Series` and `Mark`s or `Bar`s, with tooltips and clicks. The README's Charts section has them.
 - `demo/`, the charts with made-up data: `just demo`.
 
+### Changed
+
+- The palette, help sheet, date and repeat prompts and quick add stand off the window in the theme's
+  `popover.background`, where they were its `background`. Typecase's themes lift it further: Nightbrew Cove, Typecase
+  Dark and both light themes, whose popovers matched the page. gpui-kit's menus and popovers take the new colour too.
+  An app's own theme sets `popover.background` for the same lift.
+
 ## 0.28.0 — 2026-11-13
 
 ### Added

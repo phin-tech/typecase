@@ -25,7 +25,7 @@
         "primary.foreground": "#F2E5BC",
         "primary.hover.background": "#B74E1C",
         "primary.active.background": "#953103",
-        "popover.background": "#F2E5BC",
+        "popover.background": "#F9F5D7",
         "popover.foreground": "#3C3836",
         "sidebar.background": "#EBDBB2",
         "sidebar.foreground": "#3C3836",

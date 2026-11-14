@@ -155,7 +155,12 @@ impl Render for QuickAdd {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let capture = self.reading(cx);
         let theme = cx.theme();
-        let (border, chip_bg, background) = (theme.border, theme.secondary, theme.background);
+        let (border, chip_bg, background, foreground) = (
+            theme.border,
+            theme.selection,
+            theme.popover,
+            theme.popover_foreground,
+        );
         let chip = |text: String| {
             div()
                 .px_1p5()
@@ -187,6 +192,7 @@ impl Render for QuickAdd {
             .flex()
             .flex_col()
             .bg(background)
+            .text_color(foreground)
             .border_1()
             .border_color(border)
             .rounded_md()
