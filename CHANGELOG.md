@@ -5,6 +5,12 @@ them from the tag of the same name, `v0.14.0`.
 
 ## Unreleased
 
+### Added
+
+- `typecase::extensions_settings`: a folder's Extensions for an app's Settings, each with a switch, Trust… and a
+  Details… dialog of what it can reach, its Commands and keys, its Hooks and its README, where it can be trusted or
+  revoked. The app supplies the `Extension`s and makes each `ExtensionChange`. Nothing for an app to change.
+
 ### Fixed
 
 - oh-my-pi, given a folder to read, is asked for `read`, `grep` and `find`, not `ls` too: it has no `ls` and refused to

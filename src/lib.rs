@@ -53,6 +53,7 @@ pub mod charts;
 pub mod date_prompt;
 #[cfg(feature = "driver")]
 pub mod driver;
+pub mod extensions_settings;
 pub mod filter_bar;
 pub mod font_picker;
 pub mod found;

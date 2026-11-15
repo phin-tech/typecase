@@ -574,6 +574,18 @@ switch for whether the agent may use it. Switching one off is Never, so it isn't
 the new `Decisions` for the app to keep; the Agent panel's `servers_changed` follows. It replaces
 `AgentSettingsSetup::apps`, which still works but puts the list on the Agent page.
 
+### Extensions settings
+
+`typecase::extensions_settings::ExtensionsSettings` is a page's worth of a folder's Extensions, for an Extensions page
+of the app's Settings: `ExtensionsSettings::new(extensions, on_change).title(..).empty(..).translated(..).group(cx)`
+gives a `SettingGroup` with an item for each `Extension`, saying what it does and whether it's trusted, beside a
+Details… button, Trust… when it asks for more than it's been allowed, and a switch to turn it on and off. Details opens
+a dialog with what it can reach, its Commands and the keys bound to them, its Hooks and its README, and Trust or
+Revoke. Each change is an `ExtensionChange` (`SetOn`, `Trust`, `Revoke`) given to `on_change`, with the window; the
+Extensions and what's been allowed are the app's to keep. `extensions` is read as the group draws, so keep it cheap,
+such as a list the app reads when Settings opens and again after each change. An `Extension` with a `problem` can't be
+switched or trusted, and says why.
+
 ### Agent settings
 
 `typecase::agent_settings::AgentSettings` is the Agent part of the app's Settings, for the same agents: which one the
