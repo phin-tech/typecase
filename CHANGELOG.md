@@ -3,6 +3,15 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- `Extension::switchable(false)` leaves the switch off an `Extension` the app can't turn off, which keeps Trust… and
+  Details…, and `ExtensionsSettings::description` says something of the group in place of its line about switching
+  Extensions off. Both are for an app whose Extensions are always on and only have to be allowed, as widgets are.
+  Nothing for an app to change.
+
 ## 0.28.3 — 2026-11-15
 
 ### Added

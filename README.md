@@ -585,6 +585,9 @@ Revoke. Each change is an `ExtensionChange` (`SetOn`, `Trust`, `Revoke`) given t
 Extensions and what's been allowed are the app's to keep. `extensions` is read as the group draws, so keep it cheap,
 such as a list the app reads when Settings opens and again after each change. An `Extension` with a `problem` can't be
 switched or trusted, and says why.
+`Extension::switchable(false)` leaves the switch off one the app can't turn off, which keeps Trust… and Details…, and
+`ExtensionsSettings::description(..)` replaces the group's line about switching Extensions off, which wouldn't be so
+of those.
 
 ### Agent settings
 
