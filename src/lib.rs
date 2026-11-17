@@ -31,6 +31,8 @@
 //! - [`settings`]: a settings window's frame, a sidebar of sections beside the one chosen, with the app's
 //!   sections and an Appearance one, and a way to open it as a window of its own. [`settings::Choice`] is the
 //!   pop-up button for a setting that's one of several things.
+//! - [`shell`]: the window Phin Tech's apps share, as Red Pen draws it: rounded panels on the window's colour, with
+//!   the gutters, recessed lists, chips, badges, sidebar rows and footer that go with them.
 //! - [`font_picker`]: a pop-up of the fonts installed, each named in its own face, with a box to find one, and the
 //!   app's own choices first.
 //! - [`terminal`] (feature `terminal`): a terminal on libghostty-vt, gpui-cn's, and a scripted one that shows how a
@@ -70,6 +72,7 @@ mod rich;
 pub mod saved_searches;
 pub mod setting_picker;
 pub mod settings;
+pub mod shell;
 #[cfg(feature = "terminal")]
 pub mod terminal;
 pub mod theme;

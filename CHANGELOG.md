@@ -5,6 +5,15 @@ them from the tag of the same name, `v0.14.0`.
 
 ## Unreleased
 
+### Added
+
+- `typecase::shell`, the window Phin Tech's apps share, as Red Pen draws it: `window`, `title_bar`, `columns`,
+  `panel`, `recessed`, `floating`, `corner`, `chip`, `count`, `badge`, `label_chip`, `code_chip`, `sidebar_row` and
+  `Footer`, with the colours they derive from the theme as functions. Nothing for an app to change; an app adopting
+  the look replaces its own versions with these.
+- The typecase skill's `DESIGN.md`, the design language those parts keep, which the skill points to before laying
+  out or styling a window.
+
 ### Changed
 
 - `theme::check` wants text and muted text to read on sidebars too, the window's colour in an app drawn as panels on

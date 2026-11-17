@@ -918,6 +918,48 @@ A bar's tooltip is its label and each series' count unless it's given one. `Bars
 
 `just demo` opens `demo/`, a made-up fleet's dashboard with every chart.
 
+## Shell
+
+The window Phin Tech's apps share, as Red Pen draws it: rounded panels standing on the window's own colour, with the
+title bar, a sidebar, the gutters and the footer on that colour too. Each part is a styled element the app goes on
+building, with its own children, ids, sizes and handlers; none keeps state or says anything of its own. When and why
+to use each is the typecase skill's `DESIGN.md`.
+
+```rust
+use typecase::shell::{self, Footer, Lead};
+
+shell::window(cx)
+    .child(shell::title_bar(cx).child("Red Pen"))
+    .child(
+        shell::columns(Lead::Sidebar)
+            .child(sidebar)
+            .child(shell::panel(queue_has_keys, cx).w(rems(queue_width)).child(queue))
+            .child(shell::panel(pull_has_keys, cx).flex_1().child(pull)),
+    )
+```
+
+- `window`, `title_bar` and `columns(Lead)`: the window on its colour (`window_colour`, the theme's sidebar
+  colour), its title bar with no line under it, and the row of panels with the `GUTTER` between and round them.
+  `Lead::Panel` keeps the gutter on the left too, for a window without a sidebar.
+- `panel(active, cx)`: rounded (`panel_radius`) with a soft shadow, outlined in `active_outline` while it has the
+  keys. The app gives it its width or `flex_1`.
+- `recessed(cx)`: a list set back in a panel (`recessed_colour`), with `hairline` for the one edge that meets the
+  content: `shell::recessed(cx).border_r_1()`.
+- `floating()` and `corner()`: places in a `relative` panel for what floats over it, `FLOAT_INSET` from its edges:
+  down its right side, as a floating Agent panel, or in its bottom-right corner, as the panel's `pill`.
+- `chip(showing, cx)`: a tab or choice, the one showing in `chip_fill` and the accent, the rest `raised` under the
+  pointer. `count(n, cx)` is a small number beside a tab's name.
+- `badge(Tag::danger())`: a gpui-kit `Tag` outlined and round, for a state that should stand out, with an icon and
+  words. `label_chip(name, colour)` is a label someone else coloured, neutral with a dot of its colour, and
+  `code_chip(text, cx)` a branch or path in running text.
+- `sidebar_row(shown, cx)`: a row on the window's colour, the one shown in the list's selection colour.
+- `Footer::new().busy(refreshing).line(…).error(…)`: what the app says about itself, a short line each, wrapping,
+  with a spinner beside the first while it's a wait.
+
+Every colour a part uses is a function of the theme, so an app drawing something of its own in the shell's terms uses
+the same ones. Typecase's tests hold text to 4.5:1 on the window, recessed, chip, raised and card colours, muted text
+on all but the chip, and the panel with the keys to a plainer edge than the rest, in every bundled theme.
+
 ## Using it
 
 ```toml
