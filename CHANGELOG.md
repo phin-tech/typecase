@@ -3,6 +3,33 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.28.7 — 2026-11-17
+
+### Added
+
+- `Place::edge(false)` (`Place::has_edge`) draws a docked Agent panel without the border on its inner edge, for an app
+  that frames the panel itself, such as in a rounded panel of its own. `Place::new` and `Place::default` keep the
+  edge, so nothing changes for an app that doesn't ask.
+- `AgentPanel::has_focus(window, cx)` says whether the keys are in the panel's input, for an app that marks the part of
+  its window that has them.
+- `AgentSetup::on_place` puts a button in the panel's header to float it or dock it, and is told the new `Place` to
+  keep; `AgentPanel::toggle_floating` does the same for the app's own key. Without `on_place` there's no button.
+- A floating panel is dragged by its header out of the way of what's under it, and a double click on the header puts
+  it back where the app placed it. Nothing for an app to change.
+- `AgentPanel::pill(cx)`, a small "Ask Claude Code" button for the app to show where the hidden floating panel was,
+  with a dot while the agent answers or has answered unread. The app places it and adds the click that brings the
+  panel back.
+- An empty conversation offers the app's first four commands (`AgentSetup::commands`) as cards, each doing what
+  choosing it from the `/` menu does. Nothing for an app to change.
+- `typecase_agent::tool_label`, a tool call's input as a person reads it, which the panel now shows: a flat object's
+  values joined with " · " (`{"pull":"acme/api#2"}` is `acme/api#2`), and anything else as it came. The input as it came
+  is in the line's tooltip, and kept unchanged in the conversation.
+
+### Changed
+
+- The Agent panel's input draws its own frame, whose edge tints toward the theme's `ring` while it has the keys,
+  rather than the kit's full-strength ring, which the app's primary buttons share. Nothing for an app to change.
+
 ## 0.28.6 — 2026-11-17
 
 ### Fixed

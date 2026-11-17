@@ -13,6 +13,8 @@ pub type ReadServers = Rc<dyn Fn(&App) -> Vec<Server>>;
 pub type ReadFolder = Rc<dyn Fn(&App, Option<&str>) -> Option<PathBuf>>;
 /// Other apps found on this Mac, as the app knows them.
 pub type ReadFound = Rc<dyn Fn(&App) -> Vec<typecase_agent::discovery::Announced>>;
+/// What the app does when the header's button floats the panel or docks it: keep the new [`Place`].
+pub type KeepPlace = Rc<dyn Fn(Place, &mut Window, &mut App)>;
 
 /// How an app sets up its Agent panel.
 #[non_exhaustive]
@@ -50,6 +52,9 @@ pub struct AgentSetup {
     pub place: Place,
     /// The app's commands, which the `/` menu offers beside the panel's own and the agent's, asked as it opens.
     pub commands: Option<AppCommands>,
+    /// What the app does when the header's button floats the panel or docks it; none for an app whose panel stays as
+    /// it's placed, which gets no button.
+    pub on_place: Option<KeepPlace>,
 }
 
 impl AgentSetup {
@@ -78,6 +83,7 @@ impl AgentSetup {
             width: None,
             place: Place::default(),
             commands: None,
+            on_place: None,
         }
     }
 
@@ -150,6 +156,13 @@ impl AgentSetup {
     /// Starts at `width` points, as it was last dragged to; none for its own.
     pub fn width(mut self, width: Option<f32>) -> Self {
         self.width = width;
+        self
+    }
+
+    /// A button in the header to float the panel or dock it, which changes its place at once and tells the app, to keep
+    /// the choice and give it again in [`AgentSetup::place`].
+    pub fn on_place(mut self, keep: impl Fn(Place, &mut Window, &mut App) + 'static) -> Self {
+        self.on_place = Some(Rc::new(keep));
         self
     }
 

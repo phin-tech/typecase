@@ -491,7 +491,12 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   of the window with a border on its inner edge; floating, a sidebar with rounded corners and a shadow, over the
   app's view, that `slide_in` brings in from its side and `slide_out` takes away, saying `AgentEvent::SlidOut` once
   it's gone (at once when docked, or with reduced motion on). The app positions it either way, and the edge to drag
-  is the inner one.
+  is the inner one. `Place::edge(false)` leaves the docked border off, for an app that frames the panel itself.
+  Floating, it's dragged by its header out of the way, and a double click on the header puts it back.
+  `AgentSetup::on_place` adds a button to the header to float or dock it, telling the app the new `Place` to keep
+  (`toggle_floating` does the same for the app's key), and `pill(cx)` is a small "Ask …" button for the app to show,
+  and place, where the hidden floating panel was, with a dot while the agent answers or has answered unread; the app
+  adds the click that brings the panel back. `has_focus` says whether the keys are in its input.
 - **A button to the general conversation** in the header, while the app shows something, and back again;
   `switch_general` does the same for the app's own key, and `on_general` says which is showing. The general one
   stays until switched back, whatever the app shows meanwhile. `set_general_switch` chooses what the header shows: `GeneralSwitch::Arrows`
@@ -512,11 +517,13 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   panel's own (`/new` for a new conversation, `/stop`, `/all` for the general one and back), then what an ACP agent
   announces it takes (Codex's, OpenCode's). ↑ and ↓ move, Return or Tab choose, Escape closes it until what's typed
   changes. Choosing the app's says `AgentEvent::Slash(name)`, for the app to do; an agent's is written into the input,
-  `/review `, for the rest of the message. The menu's keys are bound over the input's while it's open.
+  `/review `, for the rest of the message. The menu's keys are bound over the input's while it's open. An empty
+  conversation offers the app's first four as cards, which do the same.
 - **While it answers**, a line at the foot of the conversation says what it's doing, beside a spinner. What's sent
   meanwhile is queued under the conversation, to change (✎) or take back (×), and said in turn; the queue is kept
   beside the conversation's file, so it's still there after a quit, with Send it now for the first. The agent's
-  thinking is a folded line, a run of tool calls one line with each call's progress, and the header shows how full
+  thinking is a folded line, a tool call a line with its input as values (`typecase_agent::tool_label`; the JSON as it
+  came in its tooltip), a run of tool calls one line with each call's progress, and the header shows how full
   its context is. Your messages and its answers have Copy, and yours Send again, on hover; ↑ in an empty box brings
   back what you last said; Latest goes back to the end. A conversation that finishes while another shows says
   `AgentEvent::Answered(topic)`, for the app to say so, and is counted in the header until it's looked at.
@@ -985,6 +992,10 @@ The controls keep no settings of their own; render them where they're wanted:
 - `ThemeSwatch::new(name)`: a card in a theme's own colours. Clicking it, or Return or Space while it has the
   keyboard, chooses the theme for its mode; hovering it previews the theme. Tab reaches it, and a ring shows when it
   has the keyboard.
+
+A card on a panel, such as a note's thread, a popover's body or an input's box, is drawn in the kit's `group_box`, a
+step above `background` in every theme, so window (`sidebar`), panel (`background`) and card read as three levels.
+The Agent panel's starter cards are.
 
 `typecase::theme::init_with(cx, |theme| …)` lets an app add to every theme it shows, such as its fonts or its own
 syntax colours; it sees each theme as it's switched to, and what it sets wins over the theme's. A colour key the kit

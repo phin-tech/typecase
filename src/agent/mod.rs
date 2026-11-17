@@ -67,7 +67,7 @@ mod wording;
 #[cfg(test)]
 mod tests;
 
-pub use setup::{AgentSetup, ChooseAcp, ChosenFor, ReadFolder, ReadFound, ReadServers};
+pub use setup::{AgentSetup, ChooseAcp, ChosenFor, KeepPlace, ReadFolder, ReadFound, ReadServers};
 pub use slash::{AppCommands, Recall, SlashChoose, SlashClose, SlashCommand, SlashDown, SlashUp};
 pub use wording::Wording;
 
@@ -103,19 +103,39 @@ pub enum Side {
 }
 
 /// Where the panel is, and how it's drawn there.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Place {
     pub side: Side,
     /// Over the app's view as a sidebar with rounded corners and a shadow, which slides in and out, rather than a
     /// column of the window with a border on its inner edge. The app positions it either way.
     pub floating: bool,
+    /// Docked, it draws a border on its inner edge, between it and the app's view. Off for an app that frames the
+    /// panel itself, such as in a rounded panel of its own. Floating, it has its outline either way.
+    pub has_edge: bool,
+}
+
+impl Default for Place {
+    /// Docked on the right, with its edge.
+    fn default() -> Self {
+        Self::new(Side::default(), false)
+    }
 }
 
 impl Place {
-    /// On `side`, floating over the app's view or else docked as a column of the window.
+    /// On `side`, floating over the app's view or else docked as a column of the window, with its edge.
     pub fn new(side: Side, floating: bool) -> Self {
-        Self { side, floating }
+        Self {
+            side,
+            floating,
+            has_edge: true,
+        }
+    }
+
+    /// With or without the border on its inner edge while docked.
+    pub fn edge(mut self, has_edge: bool) -> Self {
+        self.has_edge = has_edge;
+        self
     }
 }
 
@@ -223,6 +243,10 @@ pub struct AgentPanel {
     offer_agents: bool,
     /// Which way it last slid, and how many slides there have been, so each plays once.
     slide: Option<(Slide, u64)>,
+    /// How far the floating panel has been dragged by its header from where the app put it, and where the pointer was
+    /// at the drag's last move.
+    offset: Point<Pixels>,
+    dragged_from: Option<Point<Pixels>>,
     _slid: Option<Task<()>>,
     _input: Subscription,
     /// The line of the `/` menu that Return chooses, and what the input said when Escape closed it, which keeps it

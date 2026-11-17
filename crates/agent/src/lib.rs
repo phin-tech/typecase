@@ -953,6 +953,35 @@ fn tool(id: &Value, name: &Value, input: &Value) -> Heard {
     }
 }
 
+/// The longest a value in a tool call's label runs before it's cut short.
+const LABEL_VALUE_MOST: usize = 48;
+
+/// A tool call's input as a person reads it: a flat object's values joined with " · " (`{"pull":"acme/api#2"}` is
+/// `acme/api#2`), each cut short if long, and anything else, a shell command or nested input, as it is. The input is
+/// kept as it came, for copying; this is only what's shown.
+pub fn tool_label(input: &str) -> String {
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(input) else {
+        return input.to_string();
+    };
+    let mut values = Vec::with_capacity(fields.len());
+    for value in fields.values() {
+        let said = match value {
+            Value::String(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            Value::Bool(yes) => yes.to_string(),
+            Value::Null => continue,
+            // Nested input doesn't read as a line, so it's shown as it came.
+            Value::Array(_) | Value::Object(_) => return input.to_string(),
+        };
+        let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        values.push(match said.char_indices().nth(LABEL_VALUE_MOST) {
+            Some((cut, _)) => format!("{}…", &said[..cut]),
+            None => said,
+        });
+    }
+    values.join(" · ")
+}
+
 /// `message` with what's being looked at named before it, so the agent knows what "this one" is.
 pub fn about(message: &str, looking_at: Option<&str>) -> String {
     match looking_at {
@@ -1004,7 +1033,26 @@ pub fn offered(
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentKind, Briefing, Chosen, Heard, Server, Session, about};
+    use super::{AgentKind, Briefing, Chosen, Heard, Server, Session, about, tool_label};
+
+    #[test]
+    fn a_tool_calls_flat_input_reads_as_its_values() {
+        assert_eq!(tool_label(r#"{"pull":"acme/api#2"}"#), "acme/api#2");
+        assert_eq!(
+            tool_label(r#"{"path":"src/pool.rs","line":12,"exact":true,"none":null}"#),
+            "src/pool.rs · 12 · true"
+        );
+        assert_eq!(tool_label("{}"), "");
+        let long = format!(r#"{{"query":"{}"}}"#, "x".repeat(60));
+        assert_eq!(tool_label(&long), format!("{}…", "x".repeat(48)));
+    }
+
+    #[test]
+    fn a_tool_calls_command_or_nested_input_is_shown_as_it_came() {
+        assert_eq!(tool_label("ls -la"), "ls -la");
+        let nested = r#"{"edits":[{"line":1}]}"#;
+        assert_eq!(tool_label(nested), nested);
+    }
 
     fn heard(kind: AgentKind, lines: &str) -> Vec<Heard> {
         lines.lines().flat_map(|line| kind.hear(line)).collect()
