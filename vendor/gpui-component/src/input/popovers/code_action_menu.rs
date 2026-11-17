@@ -163,6 +163,15 @@ impl ListDelegate for MenuDelegate {
     }
 }
 
+/// TYPECASE: the row with the longest title, which the menu measures its width by.
+fn widest_title(items: &[Rc<CodeActionItem>]) -> usize {
+    items
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, item)| item.action.title.chars().count())
+        .map_or(0, |(ix, _)| ix)
+}
+
 /// A context menu for code completions and code actions.
 pub struct CodeActionMenu {
     offset: usize,
@@ -303,6 +312,10 @@ impl CodeActionMenu {
         self.open = true;
         self.list.update(cx, |this, cx| {
             this.delegate_mut().set_items(items);
+            // TYPECASE: a list is as wide as the one row it measures, the first unless told, which
+            // here is a sentence about what's wrong and not the longest fix.
+            let widest = widest_title(&this.delegate().items);
+            this.set_item_to_measure_index(IndexPath::new(widest), window, cx);
             this.set_selected_index(Some(IndexPath::new(0)), window, cx);
         });
 

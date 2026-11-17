@@ -3,6 +3,13 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.28.6 — 2026-11-17
+
+### Fixed
+
+- An editor's menu of fixes is as wide as its longest row. It was measured by its first, which says what is wrong and
+  is often the shortest, so longer fixes were cut off. Nothing for an app to change.
+
 ## 0.28.5 — 2026-11-17
 
 ### Added
