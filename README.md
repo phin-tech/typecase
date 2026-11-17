@@ -1018,9 +1018,9 @@ teal so they read on its cream. The kit spells the editor's own colours one way 
 ### Checking a theme
 
 `theme::contrast(a, b)` is the WCAG contrast ratio between two colours. `theme::check(name, cx)` lists what's hard to
-read in an installed theme as the app refines it, as `Problem`s: text and muted text on pages, selected rows and
-popovers, links and the status colours, and a primary button's text, all at 4.5:1, and each syntax colour on the
-code background at 4.5:1, or 3:1 for comments. An app can test its own themes with it:
+read in an installed theme as the app refines it, as `Problem`s: text and muted text on pages, sidebars, selected
+rows and popovers, links and the status colours, and a primary button's text, all at 4.5:1, and each syntax colour
+on the code background at 4.5:1, or 3:1 for comments. An app can test its own themes with it:
 
 ```rust
 for name in theme::themes(ThemeMode::Dark, cx) {

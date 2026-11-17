@@ -3,6 +3,15 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Changed
+
+- `theme::check` wants text and muted text to read on sidebars too, the window's colour in an app drawn as panels on
+  it. Typecase Light's muted ink is a hair darker (`#655E5A`, was `#6B6460`) to pass: it was 4.3:1 on the sidebar.
+  An app whose tests pin the shared palette changes `0x6b6460` to `0x655e5a` there; one with its own themes may find
+  new problems in its theme test.
+
 ## 0.28.7 — 2026-11-17
 
 ### Added

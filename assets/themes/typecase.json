@@ -14,7 +14,7 @@
         "caret": "#96501C",
         "selection.background": "#AD66FF",
         "muted.background": "#E7DDCE",
-        "muted.foreground": "#6B6460",
+        "muted.foreground": "#655E5A",
         "secondary.background": "#E7DDCE",
         "secondary.foreground": "#302722",
         "secondary.hover.background": "#DFD3C2",
@@ -46,7 +46,7 @@
         "scrollbar.thumb.background": "#D9CBB9",
         "scrollbar.thumb.hover.background": "#B9AB99",
         "table.background": "#F2E9D9",
-        "table.head.foreground": "#6B6460",
+        "table.head.foreground": "#655E5A",
         "table.row.border": "#D9CBB9",
         "window.border": "#D9CBB9",
         "title_bar.background": "#F2E9D9",
@@ -57,12 +57,12 @@
         "editor.foreground": "#302722",
         "editor.background": "#F2E9D9",
         "editor.gutter.background": "#F2E9D9",
-        "editor.line_number": "#6B6460",
+        "editor.line_number": "#655E5A",
         "editor.active_line_number": "#302722",
         "editor.active_line.background": "#ECE2D1",
         "editor_foreground": "#302722",
         "editor_background": "#F2E9D9",
-        "editor_line_number": "#6B6460",
+        "editor_line_number": "#655E5A",
         "editor_active_line_number": "#302722",
         "editor_active_line": "#ECE2D1",
         "syntax": {
@@ -73,11 +73,11 @@
             "color": "#96501C"
           },
           "comment": {
-            "color": "#6B6460",
+            "color": "#655E5A",
             "font_style": "italic"
           },
           "comment.doc": {
-            "color": "#6B6460",
+            "color": "#655E5A",
             "font_style": "italic"
           },
           "constant": {
