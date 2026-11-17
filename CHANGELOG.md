@@ -3,6 +3,22 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.28.5 — 2026-11-17
+
+### Added
+
+- An editor's menu of fixes, the one `cmd-.` opens, takes `tab` and `shift-tab` to move down and up it and round the ends,
+  and `enter` and `escape` in any mode, with `down`, `up`, `j`, `k`, `ctrl-n` and `ctrl-p` too where keys are commands.
+  Normal mode used to take every one of them for itself. Nothing for an app to change.
+- `gpui_kit::component::input::CodeActionMenuStyle`, a global an app sets for the size of that menu's text and a fixed
+  height for its rows, so they can sit on the grid of the editor's own lines. Unset, the menu is as it was.
+
+### Changed
+
+- The menu's chosen row is drawn in the theme's primary colour and its text, and the row under the pointer in the
+  same colour lightened, where the accent was often too close to the menu's own colour to see. `gpui-component` is
+  vendored for this, as `gpui-base` is: apps add it to their `[patch.crates-io]` from the same tag.
+
 ## 0.28.4 — 2026-11-15
 
 ### Added
