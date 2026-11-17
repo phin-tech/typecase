@@ -11,7 +11,7 @@ use typecase_vim::{
 use crate::block_cursor::{CursorColors, block_cursor};
 use crate::buffer::EditorBuffer;
 use crate::clipboard::Clipboard;
-use crate::keys::translate;
+use crate::keys::{menu_key, translate};
 use crate::overlay::{Overlay, OverlayContent, overlays};
 use crate::placing::placing_marks;
 
@@ -375,6 +375,15 @@ impl ModalEditor {
     ) -> bool {
         if !self.state.focus_handle(cx).is_focused(window) {
             return false;
+        }
+        // A menu the editor has open, such as the fixes `cmd-.` offers, takes the keys that move
+        // through it. Without this, Normal mode would take them for its own.
+        if let Some(action) = menu_key(keystroke, self.modal.mode() != Mode::Insert)
+            && self.state.read(cx).code_action_menu_state().open
+        {
+            return self.state.update(cx, |state, cx| {
+                state.route_overlay_action(action, window, cx)
+            });
         }
         let Some(key) = translate(keystroke) else {
             return false;

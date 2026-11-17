@@ -7,6 +7,10 @@ feature. [Its README](gpui-cn-terminal/README.md) says what changed.
 so `grep -rn TYPECASE: vendor` lists the whole patch. When bumping gpui-kit, re-vendor the matching release, reapply
 those changes, and tag Typecase.
 
+`gpui-component` is the crates.io 0.9.1 release, patched the same way, for the menu of code actions an editor
+opens: its chosen row's colours, and `CodeActionMenuStyle`, a global an app sets for the text's size and a fixed row
+height. Unset, the menu is as released apart from the colours.
+
 ## Using it
 
 An app takes the patch from the same tag as Typecase, so the kit, the patch and Typecase move together:
@@ -14,6 +18,7 @@ An app takes the patch from the same tag as Typecase, so the kit, the patch and 
 ```toml
 [patch.crates-io]
 gpui-base = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.7.0" }
+gpui-component = { git = "ssh://git@git.house.48farragut.com:2222/sam/typecase.git", tag = "v0.7.0" }
 ```
 
 An app without that line gets the kit as released, and compiles as long as it doesn't call what the patch adds.

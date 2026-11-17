@@ -99,6 +99,7 @@ ab_glyph_rasterizer = { opt-level = 3 }
 # Typecase builds and tests against the same patched gpui-base its apps use. See vendor/README.md.
 [patch.crates-io]
 gpui-base = { path = "vendor/gpui-base" }
+gpui-component = { path = "vendor/gpui-component" }
 
 [[example]]
 name = "terminal"
