@@ -9,10 +9,13 @@ const USAGE: &str = "\
 usage: typecase-drive [--socket PATH] [--wait SECONDS] <command>
        typecase-drive [--socket PATH] [--wait SECONDS] run <script>
        typecase-drive [--socket PATH] [--wait SECONDS] demo <script> <out.gif|out.mp4> [--fps N] [--keep-frames]
+       typecase-drive [--socket PATH] [--wait SECONDS] demo <script> <folder> --events [--fps N]
 
 The socket is --socket, or else $TYPECASE_DRIVER_SOCKET. --wait waits that long for the app to answer first.
 A script is one command a line; `#` starts a comment. `typecase-drive help` asks the app what it answers to.
-A demo records the script and makes the frames a video with ffmpeg (and a GIF with gifski, if it's installed).";
+A demo records the script and makes the frames a video with ffmpeg (and a GIF with gifski, if it's installed).
+With --events a demo makes no video: it saves clean frames (no pointer or key pill drawn in, 00000.png on) to the
+folder with an events.json of what was done on which frame, for a video editor to draw those over, as demoreel does.";
 
 fn main() -> ExitCode {
     match run() {
@@ -30,6 +33,7 @@ fn run() -> Result<(), String> {
     let mut wait = None;
     let mut fps = typecase_drive::FPS;
     let mut keep_frames = false;
+    let mut events = false;
     let mut words = Vec::new();
     let mut rest = args.drain(..);
     while let Some(arg) = rest.next() {
@@ -53,6 +57,7 @@ fn run() -> Result<(), String> {
                     .ok_or("--fps needs a number")?;
             }
             "--keep-frames" => keep_frames = true,
+            "--events" => events = true,
             _ => words.push(arg),
         }
     }
@@ -70,8 +75,14 @@ fn run() -> Result<(), String> {
         }
         Some("demo") => {
             let [_, script, out] = &words[..] else {
-                return Err("usage: typecase-drive demo <script> <out.gif|out.mp4>".into());
+                return Err(
+                    "usage: typecase-drive demo <script> <out.gif|out.mp4>, or <script> <folder> --events"
+                        .into(),
+                );
             };
+            if events {
+                return demo_events(&socket, &read(script)?, Path::new(out), fps);
+            }
             demo(&socket, &read(script)?, Path::new(out), fps, keep_frames)
         }
         Some(_) => {
@@ -128,6 +139,25 @@ fn demo(
     }
     encoded?;
     eprintln!("wrote {}", out.display());
+    Ok(())
+}
+
+/// Records the script to `folder` as clean frames and an `events.json`, and leaves the video to the editor.
+fn demo_events(socket: &Path, script: &str, folder: &Path, fps: u32) -> Result<(), String> {
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("couldn't make {}: {error}", folder.display()))?;
+    // The app writes there, and may not share this process's working directory.
+    let folder = std::fs::canonicalize(folder)
+        .map_err(|error| format!("couldn't find {}: {error}", folder.display()))?;
+    typecase_drive::send(
+        socket,
+        &format!("record {} {fps} --events", folder.display()),
+    )?;
+    let ran = run_script(socket, script);
+    let stopped = typecase_drive::send(socket, "stop");
+    ran?;
+    eprintln!("{} frames in {}", stopped?, folder.display());
+    eprintln!("wrote {}", folder.join("events.json").display());
     Ok(())
 }
 

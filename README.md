@@ -858,7 +858,7 @@ typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
 
 - A line is steps (`j`, `cmd-k`, `click:X,Y`, `click:#id`, `cmd-click:…`, `right-click:…`, `move:…`, `type:word`,
   `wait`, `wait:250`), written as the apps' `*_KEYS` are, or a command: `click <target>`, `type <text>`,
-  `shot <file>`, `record <folder> [fps]` and `stop`, `windows`, `window <n|newest>`, `elements`,
+  `shot <file>`, `record <folder> [fps] [--events]` and `stop`, `windows`, `window <n|newest>`, `elements`,
   `action <name> [json]`, `actions`, `reduce-motion on|off`, `transcript <file|stop>` and `quit`. `help` lists them.
 - Commands act on the newest window, or the one `window` chose. Points are the window's, half a 2x frame's pixels.
 - An id or label is what gpui-kit's test support observes: the kit's components already, an app's own elements
@@ -868,6 +868,15 @@ typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
   and typing goes a character at a time, so a viewer can follow. The keys pressed show in a pill at the foot of
   the frame as macOS writes them (`⌘K  inbox  ↩`), in San Francisco from the system, and fade a moment after. `demo` records a script (one command a line, `#` for a
   comment) and makes the video with ffmpeg, or the GIF with gifski if it's installed, at half the window's scale.
+- For a video editor that draws its own pointer, click rings and key caps (demoreel's clip scene), `record <folder>
+  [fps] --events` leaves them out of the frames and writes `events.json` beside them at `stop`;
+  `typecase-drive demo script.txt out-folder --events` does that for a script, with no video made. The frames count
+  from `00000.png`, so a frame number in the list is the frame file's and the encoded video's own:
+  `{"fps":30,"frames":N,"events":[{"frame":15,"kind":"key","key":"cmd-k"},{"frame":76,"kind":"click","x":552,
+  "y":312,"held":""},{"frame":90,"kind":"hover","x":40,"y":40}]}`. Typed text is a `key` a character (`space`,
+  `enter` and `tab` named), a click's `held` is what was written before `click:` (`cmd-`, `right-`), and positions are
+  the window's points from its top-left, where a click lands or the pointer arrives. Red Pen's recorder writes the same
+  file, and the driver has no scroll or drag step to note.
 - `transcript <file>` adds each command that does something to the app to the file, as it's done, so a session
   driven by hand becomes a script to `run` or `demo` again. What only looks (`elements`, `shot`) is left out, and
   so is a command that failed.

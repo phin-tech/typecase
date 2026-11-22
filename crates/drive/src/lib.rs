@@ -189,8 +189,14 @@ pub enum Command {
     Type(String),
     /// The window drawn to a PNG at this path, at its own scale.
     Shot(PathBuf),
-    /// Frames saved to this folder, `00001.png` on, this many a second, until [`Command::Stop`].
-    Record { folder: PathBuf, fps: u32 },
+    /// Frames saved to this folder, `00001.png` on, this many a second, until [`Command::Stop`], with the pointer
+    /// and the pressed keys drawn in. A clean recording (`events`) draws neither, counts its frames from
+    /// `00000.png`, and writes `events.json` beside them, saying what was done on which frame.
+    Record {
+        folder: PathBuf,
+        fps: u32,
+        events: bool,
+    },
     /// The recording stopped, once every frame is written; answered with how many there were.
     Stop,
     /// Every window, with its size, marking the one commands act on.
@@ -223,7 +229,8 @@ click <target>       X,Y in points, #id, or an accessible label, which may have 
 right-click <target>
 type <text>          the rest of the line, typed into whatever has focus
 shot <file.png>      the window, drawn at its own scale
-record <folder> [fps]  frames to the folder until stop, with a pointer drawn where it is
+record <folder> [fps] [--events]  frames to the folder until stop, with a pointer drawn where it is;
+                     --events leaves it and the keys out and writes events.json, from 00000.png
 stop                 finishes the recording and says how many frames
 windows              every window and its size; * marks the one commands act on
 window <n|newest>    which window commands act on (the newest, until told otherwise)
@@ -275,6 +282,12 @@ impl Command {
             "type" => Self::Type(rest.to_string()),
             "shot" => Self::Shot(path("a file to save to")?),
             "record" => {
+                let (rest, events) = match rest.strip_suffix("--events") {
+                    Some(rest) if rest.is_empty() || rest.ends_with(char::is_whitespace) => {
+                        (rest.trim(), true)
+                    }
+                    _ => (rest, false),
+                };
                 let (folder, fps) = match rest.rsplit_once(char::is_whitespace) {
                     Some((folder, fps)) if fps.parse::<u32>().is_ok() => {
                         (folder.trim(), fps.parse().unwrap_or(FPS))
@@ -290,6 +303,7 @@ impl Command {
                 Self::Record {
                     folder: PathBuf::from(folder),
                     fps,
+                    events,
                 }
             }
             "stop" => Self::Stop,
@@ -507,14 +521,32 @@ mod tests {
             Command::parse("record /tmp/frames").unwrap(),
             Command::Record {
                 folder: "/tmp/frames".into(),
-                fps: FPS
+                fps: FPS,
+                events: false
             }
         );
         assert_eq!(
             Command::parse("record /tmp/my frames 12").unwrap(),
             Command::Record {
                 folder: "/tmp/my frames".into(),
-                fps: 12
+                fps: 12,
+                events: false
+            }
+        );
+        assert_eq!(
+            Command::parse("record /tmp/my frames 12 --events").unwrap(),
+            Command::Record {
+                folder: "/tmp/my frames".into(),
+                fps: 12,
+                events: true
+            }
+        );
+        assert_eq!(
+            Command::parse("record /tmp/frames --events").unwrap(),
+            Command::Record {
+                folder: "/tmp/frames".into(),
+                fps: FPS,
+                events: true
             }
         );
         assert!(Command::parse("record /tmp/frames 0").is_err());

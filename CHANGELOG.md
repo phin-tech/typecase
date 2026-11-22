@@ -3,6 +3,16 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## Unreleased
+
+### Added
+
+- The driver can record clean: `record <folder> [fps] --events`, and `typecase-drive demo <script> <folder> --events`,
+  leave the pointer and the keys' pill out of the frames and write an `events.json` beside them (`fps`, `frames` and
+  an `events` list of `key`, `click` and `hover` on the frame they happened), for a video editor such as demoreel to
+  draw its own. Frames of a clean recording count from `00000.png`. A recording without `--events` is as it was.
+  `typecase_drive::Command::Record` has a new `events` field, which only the driver reads: nothing for an app to change.
+
 ## 0.28.3 — 2026-11-15
 
 ### Added

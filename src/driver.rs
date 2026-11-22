@@ -9,6 +9,7 @@
 //! the build it releases.
 
 mod caption;
+mod events;
 
 use std::cell::RefCell;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -18,6 +19,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use events::{Event, Events, typed_key};
 use futures::StreamExt as _;
 use futures::channel::mpsc as channel;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -142,6 +144,7 @@ struct State {
 }
 
 struct Recording {
+    folder: PathBuf,
     frames: Arc<Mutex<Frames>>,
     task: Task<()>,
 }
@@ -149,6 +152,10 @@ struct Recording {
 /// What a recording has written so far, kept apart from the task so `stop` can wait for the writers.
 struct Frames {
     sent: u32,
+    /// The number of the first frame file: 1, or 0 for a clean recording, so its frame numbers are the video's.
+    origin: u32,
+    /// What was done on which frame, for a clean recording.
+    events: Option<Events>,
     writers: Vec<std::thread::JoinHandle<Result<(), String>>>,
     queue: Option<mpsc::Sender<(u32, Arc<RgbaImage>)>>,
 }
@@ -193,7 +200,11 @@ impl Driver {
             }
             Command::Type(text) => self.step(Step::Type(text), cx).await,
             Command::Shot(path) => self.shot(&path, cx).await,
-            Command::Record { folder, fps } => self.record(&folder, fps, cx),
+            Command::Record {
+                folder,
+                fps,
+                events,
+            } => self.record(&folder, fps, events, cx),
             Command::Stop => self.stop(),
             Command::Windows => self.windows(cx),
             Command::Window(which) => {
@@ -317,6 +328,21 @@ impl Driver {
         }
     }
 
+    /// Notes an event on the next frame the recording saves, if it's a clean one.
+    fn note(&self, event: &Event) {
+        let state = self.state.borrow();
+        let Some(recording) = &state.recording else {
+            return;
+        };
+        let Ok(mut frames) = recording.frames.lock() else {
+            return;
+        };
+        let frame = frames.sent + frames.origin;
+        if let Some(events) = frames.events.as_mut() {
+            events.note(frame, event);
+        }
+    }
+
     async fn step(self: &Rc<Self>, step: Step, cx: &mut AsyncApp) -> Answer {
         let recording = self.is_recording();
         match step {
@@ -324,6 +350,7 @@ impl Driver {
                 let keystroke = keystroke(&key)?;
                 if recording {
                     self.state.borrow_mut().caption.key(&key);
+                    self.note(&Event::Key(key));
                 }
                 self.in_window(cx, |window, cx| {
                     window.dispatch_keystroke(keystroke, cx);
@@ -336,6 +363,7 @@ impl Driver {
                     let keystroke = typed(character)?;
                     if recording {
                         self.state.borrow_mut().caption.typed(character);
+                        self.note(&Event::Key(typed_key(character)));
                     }
                     self.in_window(cx, |window, cx| {
                         window.dispatch_keystroke(keystroke, cx);
@@ -351,6 +379,10 @@ impl Driver {
             Step::Move(target) => {
                 let to = self.locate(&target, cx)?;
                 self.glide(to, cx).await?;
+                self.note(&Event::Hover {
+                    x: f32::from(to.x),
+                    y: f32::from(to.y),
+                });
             }
             Step::Click {
                 target,
@@ -358,6 +390,7 @@ impl Driver {
                 modifiers,
             } => {
                 let to = self.locate(&target, cx)?;
+                let held_words = modifiers.clone();
                 let modifiers = if modifiers.is_empty() {
                     Modifiers::default()
                 } else {
@@ -368,6 +401,23 @@ impl Driver {
                     Button::Right => MouseButton::Right,
                 };
                 self.glide(to, cx).await?;
+                self.note(&Event::Click {
+                    x: f32::from(to.x),
+                    y: f32::from(to.y),
+                    held: format!(
+                        "{}{}",
+                        if held_words.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{held_words}-")
+                        },
+                        if button == MouseButton::Right {
+                            "right-"
+                        } else {
+                            ""
+                        }
+                    ),
+                });
                 self.in_window(cx, |window, cx| {
                     held(window, modifiers, cx);
                     press(window, to, button, modifiers, true, cx);
@@ -466,7 +516,9 @@ impl Driver {
         Ok(format!("{}×{}", image.width(), image.height()))
     }
 
-    fn record(self: &Rc<Self>, folder: &Path, fps: u32, cx: &mut AsyncApp) -> Answer {
+    /// Saves frames to `folder`. A clean recording leaves the pointer and the keys' pill out of them and writes
+    /// `events.json` at `stop` instead, for a video editor to draw; its frames count from 0, as its events do.
+    fn record(self: &Rc<Self>, folder: &Path, fps: u32, clean: bool, cx: &mut AsyncApp) -> Answer {
         if self.is_recording() {
             return Err("already recording; `stop` first".into());
         }
@@ -494,6 +546,8 @@ impl Driver {
             .collect();
         let frames = Arc::new(Mutex::new(Frames {
             sent: 0,
+            origin: u32::from(!clean),
+            events: clean.then(|| Events::new(fps)),
             writers,
             queue: Some(queue),
         }));
@@ -516,12 +570,14 @@ impl Driver {
                     let Some(mut image) = image else { return };
                     let (width, height) = window_size(window, cx);
                     let scale = image.width() as f32 / width;
-                    driver
-                        .state
-                        .borrow()
-                        .caption
-                        .draw(&mut image, width, height, scale);
-                    if let Some(pointer) = pointer {
+                    if !clean {
+                        driver
+                            .state
+                            .borrow()
+                            .caption
+                            .draw(&mut image, width, height, scale);
+                    }
+                    if let Some(pointer) = pointer.filter(|_| !clean) {
                         draw_pointer(
                             &mut image,
                             f32::from(pointer.x),
@@ -543,7 +599,7 @@ impl Driver {
                         };
                         while frames.sent < due {
                             frames.sent += 1;
-                            let _ = queue.send((frames.sent, image.clone()));
+                            let _ = queue.send((frames.sent - 1 + frames.origin, image.clone()));
                         }
                     }
                     drop(driver);
@@ -559,7 +615,11 @@ impl Driver {
                 }
             }
         });
-        self.state.borrow_mut().recording = Some(Recording { frames, task });
+        self.state.borrow_mut().recording = Some(Recording {
+            folder: folder.to_path_buf(),
+            frames,
+            task,
+        });
         Ok(String::new())
     }
 
@@ -567,15 +627,28 @@ impl Driver {
         let Some(recording) = self.state.borrow_mut().recording.take() else {
             return Err("not recording".into());
         };
-        let Recording { frames, task } = recording;
+        let Recording {
+            frames,
+            task,
+            folder,
+        } = recording;
         drop(task);
-        let (sent, writers) = {
+        let (sent, events, writers) = {
             let mut frames = frames.lock().map_err(|_| "the recording panicked")?;
             frames.queue = None;
-            (frames.sent, std::mem::take(&mut frames.writers))
+            (
+                frames.sent,
+                frames.events.take(),
+                std::mem::take(&mut frames.writers),
+            )
         };
         for writer in writers {
             writer.join().map_err(|_| "a writer panicked")??;
+        }
+        if let Some(events) = events {
+            let path = folder.join("events.json");
+            std::fs::write(&path, events.json(sent))
+                .map_err(|error| format!("couldn't write {}: {error}", path.display()))?;
         }
         Ok(sent.to_string())
     }
