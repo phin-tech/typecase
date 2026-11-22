@@ -12,6 +12,10 @@ pub(super) enum Event {
     Click { x: f32, y: f32, held: String },
     /// The pointer arriving at a point to hover there.
     Hover { x: f32, y: f32 },
+    /// What's at a point scrolling by `dy` points, down when it's positive.
+    Scroll { x: f32, y: f32, dy: f32 },
+    /// A press at one point, dragged to another.
+    Drag { x: f32, y: f32, x2: f32, y2: f32 },
 }
 
 /// The events of a recording so far.
@@ -39,6 +43,12 @@ impl Events {
             ),
             Event::Hover { x, y } => {
                 format!(r#"{{"frame":{frame},"kind":"hover","x":{x},"y":{y}}}"#)
+            }
+            Event::Scroll { x, y, dy } => {
+                format!(r#"{{"frame":{frame},"kind":"scroll","x":{x},"y":{y},"dy":{dy}}}"#)
+            }
+            Event::Drag { x, y, x2, y2 } => {
+                format!(r#"{{"frame":{frame},"kind":"drag","x":{x},"y":{y},"x2":{x2},"y2":{y2}}}"#)
             }
         });
     }
@@ -80,6 +90,23 @@ mod tests {
             },
         );
         events.note(90, &Event::Hover { x: 40., y: 40. });
+        events.note(
+            100,
+            &Event::Scroll {
+                x: 300.,
+                y: 200.,
+                dy: -120.,
+            },
+        );
+        events.note(
+            110,
+            &Event::Drag {
+                x: 10.,
+                y: 20.,
+                x2: 30.,
+                y2: 40.5,
+            },
+        );
         let json: serde_json::Value = serde_json::from_str(&events.json(120)).unwrap();
         assert_eq!(
             json,
@@ -90,6 +117,8 @@ mod tests {
                     {"frame": 15, "kind": "key", "key": "cmd-k"},
                     {"frame": 76, "kind": "click", "x": 552, "y": 312.5, "held": ""},
                     {"frame": 90, "kind": "hover", "x": 40, "y": 40},
+                    {"frame": 100, "kind": "scroll", "x": 300, "y": 200, "dy": -120},
+                    {"frame": 110, "kind": "drag", "x": 10, "y": 20, "x2": 30, "y2": 40.5},
                 ]
             })
         );

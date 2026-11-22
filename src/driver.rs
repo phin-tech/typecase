@@ -33,6 +33,10 @@ const GLIDE: Duration = Duration::from_millis(350);
 const BEAT: Duration = Duration::from_millis(120);
 /// The pause between typed characters in a recording.
 const KEYSTROKE: Duration = Duration::from_millis(55);
+/// How many frames a scroll is spread over in a recording.
+const SCROLL_SLICES: u32 = 10;
+/// How many moves a drag takes between the press and the release.
+const DRAG_STEPS: u32 = 8;
 /// How often a wait draws the windows, which don't draw themselves while hidden.
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -383,6 +387,82 @@ impl Driver {
                     x: f32::from(to.x),
                     y: f32::from(to.y),
                 });
+            }
+            Step::Scroll { target, dy } => {
+                let at = self.locate(&target, cx)?;
+                self.glide(at, cx).await?;
+                self.note(&Event::Scroll {
+                    x: f32::from(at.x),
+                    y: f32::from(at.y),
+                    dy,
+                });
+                // A recording spreads it over frames, as a trackpad's is, so the clip shows it moving.
+                let slices = if recording { SCROLL_SLICES } else { 1 };
+                for _ in 0..slices {
+                    self.in_window(cx, |window, cx| {
+                        scroll(window, at, dy / slices as f32, cx);
+                        Ok(())
+                    })?;
+                    if recording {
+                        self.pause(Duration::from_millis(33), cx).await;
+                    }
+                }
+            }
+            Step::Drag { from, to } => {
+                let start = self.locate(&from, cx)?;
+                let end = self.locate(&to, cx)?;
+                self.glide(start, cx).await?;
+                self.note(&Event::Drag {
+                    x: f32::from(start.x),
+                    y: f32::from(start.y),
+                    x2: f32::from(end.x),
+                    y2: f32::from(end.y),
+                });
+                self.in_window(cx, |window, cx| {
+                    press(
+                        window,
+                        start,
+                        MouseButton::Left,
+                        Modifiers::default(),
+                        true,
+                        cx,
+                    );
+                    Ok(())
+                })?;
+                for step in 1..=DRAG_STEPS {
+                    let t = step as f32 / DRAG_STEPS as f32;
+                    let at = point(
+                        start.x + (end.x - start.x) * t,
+                        start.y + (end.y - start.y) * t,
+                    );
+                    self.state.borrow_mut().pointer = Some(at);
+                    self.in_window(cx, |window, cx| {
+                        window.dispatch_event(
+                            PlatformInput::MouseMove(MouseMoveEvent {
+                                position: at,
+                                pressed_button: Some(MouseButton::Left),
+                                modifiers: Modifiers::default(),
+                            }),
+                            cx,
+                        );
+                        window.render_frame(cx);
+                        Ok(())
+                    })?;
+                    if recording {
+                        self.pause(Duration::from_millis(33), cx).await;
+                    }
+                }
+                self.in_window(cx, |window, cx| {
+                    press(
+                        window,
+                        end,
+                        MouseButton::Left,
+                        Modifiers::default(),
+                        false,
+                        cx,
+                    );
+                    Ok(())
+                })?;
             }
             Step::Click {
                 target,
@@ -771,6 +851,23 @@ fn one(mut found: Vec<test::ElementSnapshot>, what: &str) -> Result<Point<Pixels
                 .join(", ")
         )),
     }
+}
+
+/// Scrolls what's at `position` by `dy` points, down when it's positive, as a trackpad would.
+fn scroll(window: &mut Window, position: Point<Pixels>, dy: f32, cx: &mut App) {
+    // The pointer is already there, and laid out, so what's under it takes the scroll.
+    window.render_frame(cx);
+    window.dispatch_event(
+        PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-dy))),
+            modifiers: window.modifiers(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::default(),
+        }),
+        cx,
+    );
+    window.render_frame(cx);
 }
 
 fn held(window: &mut Window, modifiers: Modifiers, cx: &mut App) {

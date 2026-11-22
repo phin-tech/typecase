@@ -866,8 +866,8 @@ typecase-drive --socket app.sock shot out.png
 typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
 ```
 
-- A line is steps (`j`, `cmd-k`, `click:X,Y`, `click:#id`, `cmd-click:…`, `right-click:…`, `move:…`, `type:word`,
-  `wait`, `wait:250`), written as the apps' `*_KEYS` are, or a command: `click <target>`, `type <text>`,
+- A line is steps (`j`, `cmd-k`, `click:X,Y`, `click:#id`, `cmd-click:…`, `right-click:…`, `move:…`, `scroll:X,Y,DY`,
+  `drag:X1,Y1,X2,Y2`, `type:word`, `wait`, `wait:250`), written as the apps' `*_KEYS` are, or a command: `click <target>`, `type <text>`,
   `shot <file>`, `record <folder> [fps] [--events]` and `stop`, `windows`, `window <n|newest>`, `elements`,
   `action <name> [json]`, `actions`, `reduce-motion on|off`, `transcript <file|stop>` and `quit`. `help` lists them.
 - Commands act on the newest window, or the one `window` chose. Points are the window's, half a 2x frame's pixels.
@@ -883,10 +883,12 @@ typecase-drive --socket app.sock demo demo.script demo.gif   # or .mp4
   `typecase-drive demo script.txt out-folder --events` does that for a script, with no video made. The frames count
   from `00000.png`, so a frame number in the list is the frame file's and the encoded video's own:
   `{"fps":30,"frames":N,"events":[{"frame":15,"kind":"key","key":"cmd-k"},{"frame":76,"kind":"click","x":552,
-  "y":312,"held":""},{"frame":90,"kind":"hover","x":40,"y":40}]}`. Typed text is a `key` a character (`space`,
+  "y":312,"held":""},{"frame":90,"kind":"hover","x":40,"y":40}]}`; a scroll is `{"kind":"scroll","x":…,"y":…,"dy":…}`
+  and a drag `{"kind":"drag","x":…,"y":…,"x2":…,"y2":…}`. Typed text is a `key` a character (`space`,
   `enter` and `tab` named), a click's `held` is what was written before `click:` (`cmd-`, `right-`), and positions are
-  the window's points from its top-left, where a click lands or the pointer arrives. Red Pen's recorder writes the same
-  file, and the driver has no scroll or drag step to note.
+  the window's points from its top-left, where a click lands or the pointer arrives. Red Pen's recorder wrote the same
+  file. `scroll:X,Y,DY` scrolls what's at the point (or `#id`) by DY points, down when positive, spread over ten frames in
+  a recording; `drag:X1,Y1,X2,Y2` (or `drag:#from,#to`) presses, moves in eight steps and lets go.
 - `transcript <file>` adds each command that does something to the app to the file, as it's done, so a session
   driven by hand becomes a script to `run` or `demo` again. What only looks (`elements`, `shot`) is left out, and
   so is a command that failed.

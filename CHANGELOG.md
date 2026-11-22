@@ -12,6 +12,10 @@ them from the tag of the same name, `v0.14.0`.
   an `events` list of `key`, `click` and `hover` on the frame they happened), for a video editor such as demoreel to
   draw its own. Frames of a clean recording count from `00000.png`. A recording without `--events` is as it was.
   `typecase_drive::Command::Record` has a new `events` field, which only the driver reads: nothing for an app to change.
+- The driver has `scroll:X,Y,DY` (or `scroll:#id,DY`) and `drag:X1,Y1,X2,Y2` (or `drag:#from,#to`) steps, with
+  `scroll` and `drag` events in a clean recording's `events.json`, so an app that scrolls or drags in its demos can
+  use the driver. `typecase_drive::Step` has two new variants, `Scroll` and `Drag`: a `match` on it in an app needs
+  arms for them. The driver is the only thing that matches on it.
 
 ## 0.29.0 — 2026-11-17
 

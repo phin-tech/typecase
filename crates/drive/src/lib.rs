@@ -60,6 +60,10 @@ pub enum Step {
     },
     /// The pointer moves there, which shows what hovering does.
     Move(Target),
+    /// What's under the target scrolls by this many points, down when it's positive, as a trackpad would.
+    Scroll { target: Target, dy: f32 },
+    /// The pointer presses at `from`, moves to `to` with the button down and lets go, as dragging does.
+    Drag { from: Target, to: Target },
     /// Text typed a character at a time into whatever has focus.
     Type(String),
     /// Time passing, with the window drawing, for whatever takes frames to load or animate.
@@ -71,7 +75,7 @@ pub const WAIT: Duration = Duration::from_millis(500);
 
 impl Step {
     /// Reads one step of a step list: `j`, `cmd-k`, `click:X,Y`, `click:#id`, `cmd-click:…`, `right-click:…`,
-    /// `move:…`, `type:word`, `wait` (half a second) or `wait:250` (milliseconds).
+    /// `move:…`, `scroll:X,Y,DY`, `drag:X1,Y1,X2,Y2`, `type:word`, `wait` (half a second) or `wait:250` (milliseconds).
     pub fn parse(word: &str) -> Result<Self, String> {
         if word == "wait" {
             return Ok(Self::Wait(WAIT));
@@ -87,6 +91,46 @@ impl Step {
         }
         if let Some(target) = word.strip_prefix("move:") {
             return Ok(Self::Move(Target::parse(target)?));
+        }
+        if let Some(rest) = word.strip_prefix("scroll:") {
+            let (target, dy) = rest
+                .rsplit_once(',')
+                .and_then(|(target, dy)| Some((target, dy.trim().parse::<f32>().ok()?)))
+                .ok_or_else(|| format!("`{word}`: a scroll is scroll:X,Y,DY or scroll:#id,DY"))?;
+            let target = Target::parse(target)?;
+            // `scroll:300,200` is a point and a missing distance, not a label.
+            if matches!(&target, Target::Label(label) if label.parse::<f32>().is_ok()) {
+                return Err(format!(
+                    "`{word}`: a scroll is scroll:X,Y,DY or scroll:#id,DY"
+                ));
+            }
+            return Ok(Self::Scroll { target, dy });
+        }
+        if let Some(rest) = word.strip_prefix("drag:") {
+            // Four numbers are two points; otherwise two targets, as drag:#thumb,#end.
+            let numbers: Vec<&str> = rest.split(',').collect();
+            let (from, to) =
+                if numbers.len() == 4 && numbers.iter().all(|n| n.trim().parse::<f32>().is_ok()) {
+                    (
+                        format!("{},{}", numbers[0], numbers[1]),
+                        format!("{},{}", numbers[2], numbers[3]),
+                    )
+                } else {
+                    rest.split_once(',')
+                        .map(|(from, to)| (from.to_string(), to.to_string()))
+                        .ok_or_else(|| {
+                            format!("`{word}`: a drag is drag:X1,Y1,X2,Y2 or drag:#from,#to")
+                        })?
+                };
+            let (from, to) = (Target::parse(&from)?, Target::parse(&to)?);
+            // `drag:10,20` is half a point, not two labels.
+            let number = |t: &Target| matches!(t, Target::Label(l) if l.parse::<f32>().is_ok());
+            if number(&from) || number(&to) {
+                return Err(format!(
+                    "`{word}`: a drag is drag:X1,Y1,X2,Y2 or drag:#from,#to"
+                ));
+            }
+            return Ok(Self::Drag { from, to });
         }
         if let Some((held, target)) = word.split_once("click:") {
             let (button, held) = match held.strip_suffix("right-") {
@@ -224,7 +268,8 @@ pub const FPS: u32 = 30;
 pub const HELP: &str = "\
 help                 this
 <steps>              keys and clicks separated by spaces: j cmd-k enter click:X,Y click:#id click:Label
-                     cmd-click:… right-click:… move:… type:word wait wait:250
+                     cmd-click:… right-click:… move:… scroll:X,Y,DY drag:X1,Y1,X2,Y2
+                     type:word wait wait:250
 click <target>       X,Y in points, #id, or an accessible label, which may have spaces
 right-click <target>
 type <text>          the rest of the line, typed into whatever has focus
@@ -449,6 +494,40 @@ mod tests {
             Step::parse("click:Save").unwrap(),
             click(Target::Label("Save".into()))
         );
+    }
+
+    #[test]
+    fn a_scroll_and_a_drag_are_aimed_at_points_or_ids() {
+        assert_eq!(
+            Step::parse("scroll:300,200,-120").unwrap(),
+            Step::Scroll {
+                target: Target::Point { x: 300., y: 200. },
+                dy: -120.
+            }
+        );
+        assert_eq!(
+            Step::parse("scroll:#list,80").unwrap(),
+            Step::Scroll {
+                target: Target::Id("list".into()),
+                dy: 80.
+            }
+        );
+        assert_eq!(
+            Step::parse("drag:10,20,30,40").unwrap(),
+            Step::Drag {
+                from: Target::Point { x: 10., y: 20. },
+                to: Target::Point { x: 30., y: 40. }
+            }
+        );
+        assert_eq!(
+            Step::parse("drag:#thumb,#end").unwrap(),
+            Step::Drag {
+                from: Target::Id("thumb".into()),
+                to: Target::Id("end".into())
+            }
+        );
+        assert!(Step::parse("scroll:300,200").is_err());
+        assert!(Step::parse("drag:10,20").is_err());
     }
 
     #[test]
