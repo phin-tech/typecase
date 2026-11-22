@@ -85,8 +85,13 @@ fn run() -> Result<(), String> {
             }
             demo(&socket, &read(script)?, Path::new(out), fps, keep_frames)
         }
-        Some(_) => {
-            let reply = typecase_drive::send(&socket, &words.join(" "))?;
+        Some(first) => {
+            let mut line = words.join(" ");
+            // `--events` is read above, for `demo`, but `record <folder> --events` is the app's to read.
+            if first == "record" && events {
+                line.push_str(" --events");
+            }
+            let reply = typecase_drive::send(&socket, &line)?;
             if !reply.is_empty() {
                 println!("{reply}");
             }
