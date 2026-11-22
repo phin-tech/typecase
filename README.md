@@ -491,7 +491,12 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   of the window with a border on its inner edge; floating, a sidebar with rounded corners and a shadow, over the
   app's view, that `slide_in` brings in from its side and `slide_out` takes away, saying `AgentEvent::SlidOut` once
   it's gone (at once when docked, or with reduced motion on). The app positions it either way, and the edge to drag
-  is the inner one.
+  is the inner one. `Place::edge(false)` leaves the docked border off, for an app that frames the panel itself.
+  Floating, it's dragged by its header out of the way, and a double click on the header puts it back.
+  `AgentSetup::on_place` adds a button to the header to float or dock it, telling the app the new `Place` to keep
+  (`toggle_floating` does the same for the app's key), and `pill(cx)` is a small "Ask …" button for the app to show,
+  and place, where the hidden floating panel was, with a dot while the agent answers or has answered unread; the app
+  adds the click that brings the panel back. `has_focus` says whether the keys are in its input.
 - **A button to the general conversation** in the header, while the app shows something, and back again;
   `switch_general` does the same for the app's own key, and `on_general` says which is showing. The general one
   stays until switched back, whatever the app shows meanwhile. `set_general_switch` chooses what the header shows: `GeneralSwitch::Arrows`
@@ -512,11 +517,13 @@ headless and signed in as they are, so it's paid for as their own use of it is.
   panel's own (`/new` for a new conversation, `/stop`, `/all` for the general one and back), then what an ACP agent
   announces it takes (Codex's, OpenCode's). ↑ and ↓ move, Return or Tab choose, Escape closes it until what's typed
   changes. Choosing the app's says `AgentEvent::Slash(name)`, for the app to do; an agent's is written into the input,
-  `/review `, for the rest of the message. The menu's keys are bound over the input's while it's open.
+  `/review `, for the rest of the message. The menu's keys are bound over the input's while it's open. An empty
+  conversation offers the app's first four as cards, which do the same.
 - **While it answers**, a line at the foot of the conversation says what it's doing, beside a spinner. What's sent
   meanwhile is queued under the conversation, to change (✎) or take back (×), and said in turn; the queue is kept
   beside the conversation's file, so it's still there after a quit, with Send it now for the first. The agent's
-  thinking is a folded line, a run of tool calls one line with each call's progress, and the header shows how full
+  thinking is a folded line, a tool call a line with its input as values (`typecase_agent::tool_label`; the JSON as it
+  came in its tooltip), a run of tool calls one line with each call's progress, and the header shows how full
   its context is. Your messages and its answers have Copy, and yours Send again, on hover; ↑ in an empty box brings
   back what you last said; Latest goes back to the end. A conversation that finishes while another shows says
   `AgentEvent::Answered(topic)`, for the app to say so, and is counted in the header until it's looked at.
@@ -585,6 +592,9 @@ Revoke. Each change is an `ExtensionChange` (`SetOn`, `Trust`, `Revoke`) given t
 Extensions and what's been allowed are the app's to keep. `extensions` is read as the group draws, so keep it cheap,
 such as a list the app reads when Settings opens and again after each change. An `Extension` with a `problem` can't be
 switched or trusted, and says why.
+`Extension::switchable(false)` leaves the switch off one the app can't turn off, which keeps Trust… and Details…, and
+`ExtensionsSettings::description(..)` replaces the group's line about switching Extensions off, which wouldn't be so
+of those.
 
 ### Agent settings
 
@@ -917,6 +927,48 @@ A bar's tooltip is its label and each series' count unless it's given one. `Bars
 
 `just demo` opens `demo/`, a made-up fleet's dashboard with every chart.
 
+## Shell
+
+The window Phin Tech's apps share, as Red Pen draws it: rounded panels standing on the window's own colour, with the
+title bar, a sidebar, the gutters and the footer on that colour too. Each part is a styled element the app goes on
+building, with its own children, ids, sizes and handlers; none keeps state or says anything of its own. When and why
+to use each is the typecase skill's `DESIGN.md`.
+
+```rust
+use typecase::shell::{self, Footer, Lead};
+
+shell::window(cx)
+    .child(shell::title_bar(cx).child("Red Pen"))
+    .child(
+        shell::columns(Lead::Sidebar)
+            .child(sidebar)
+            .child(shell::panel(queue_has_keys, cx).w(rems(queue_width)).child(queue))
+            .child(shell::panel(pull_has_keys, cx).flex_1().child(pull)),
+    )
+```
+
+- `window`, `title_bar` and `columns(Lead)`: the window on its colour (`window_colour`, the theme's sidebar
+  colour), its title bar with no line under it, and the row of panels with the `GUTTER` between and round them.
+  `Lead::Panel` keeps the gutter on the left too, for a window without a sidebar.
+- `panel(active, cx)`: rounded (`panel_radius`) with a soft shadow, outlined in `active_outline` while it has the
+  keys. The app gives it its width or `flex_1`.
+- `recessed(cx)`: a list set back in a panel (`recessed_colour`), with `hairline` for the one edge that meets the
+  content: `shell::recessed(cx).border_r_1()`.
+- `floating()` and `corner()`: places in a `relative` panel for what floats over it, `FLOAT_INSET` from its edges:
+  down its right side, as a floating Agent panel, or in its bottom-right corner, as the panel's `pill`.
+- `chip(showing, cx)`: a tab or choice, the one showing in `chip_fill` and the accent, the rest `raised` under the
+  pointer. `count(n, cx)` is a small number beside a tab's name.
+- `badge(Tag::danger())`: a gpui-kit `Tag` outlined and round, for a state that should stand out, with an icon and
+  words. `label_chip(name, colour)` is a label someone else coloured, neutral with a dot of its colour, and
+  `code_chip(text, cx)` a branch or path in running text.
+- `sidebar_row(shown, cx)`: a row on the window's colour, the one shown in the list's selection colour.
+- `Footer::new().busy(refreshing).line(…).error(…)`: what the app says about itself, a short line each, wrapping,
+  with a spinner beside the first while it's a wait.
+
+Every colour a part uses is a function of the theme, so an app drawing something of its own in the shell's terms uses
+the same ones. Typecase's tests hold text to 4.5:1 on the window, recessed, chip, raised and card colours, muted text
+on all but the chip, and the panel with the keys to a plainer edge than the rest, in every bundled theme.
+
 ## Using it
 
 ```toml
@@ -992,6 +1044,10 @@ The controls keep no settings of their own; render them where they're wanted:
   keyboard, chooses the theme for its mode; hovering it previews the theme. Tab reaches it, and a ring shows when it
   has the keyboard.
 
+A card on a panel, such as a note's thread, a popover's body or an input's box, is drawn in the kit's `group_box`, a
+step above `background` in every theme, so window (`sidebar`), panel (`background`) and card read as three levels.
+The Agent panel's starter cards are.
+
 `typecase::theme::init_with(cx, |theme| …)` lets an app add to every theme it shows, such as its fonts or its own
 syntax colours; it sees each theme as it's switched to, and what it sets wins over the theme's. A colour key the kit
 doesn't know is dropped silently (links are `link`, not `link.foreground`), so test that a new one arrives.
@@ -1013,9 +1069,9 @@ teal so they read on its cream. The kit spells the editor's own colours one way 
 ### Checking a theme
 
 `theme::contrast(a, b)` is the WCAG contrast ratio between two colours. `theme::check(name, cx)` lists what's hard to
-read in an installed theme as the app refines it, as `Problem`s: text and muted text on pages, selected rows and
-popovers, links and the status colours, and a primary button's text, all at 4.5:1, and each syntax colour on the
-code background at 4.5:1, or 3:1 for comments. An app can test its own themes with it:
+read in an installed theme as the app refines it, as `Problem`s: text and muted text on pages, sidebars, selected
+rows and popovers, links and the status colours, and a primary button's text, all at 4.5:1, and each syntax colour
+on the code background at 4.5:1, or 3:1 for comments. An app can test its own themes with it:
 
 ```rust
 for name in theme::themes(ThemeMode::Dark, cx) {

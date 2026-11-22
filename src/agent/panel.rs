@@ -64,6 +64,8 @@ impl AgentPanel {
             not_now: HashSet::new(),
             offer_agents: false,
             slide: None,
+            offset: Point::default(),
+            dragged_from: None,
             _slid: None,
             _input: typed,
             slash_at: 0,
@@ -129,6 +131,46 @@ impl AgentPanel {
     /// Where it is, and how it's drawn there.
     pub fn place(&self) -> Place {
         self.place
+    }
+
+    /// Floats the panel if it's docked, or docks it if it floats, as the header's button does, and tells the app to
+    /// keep it ([`AgentSetup::on_place`]).
+    pub fn toggle_floating(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let place = Place {
+            floating: !self.place.floating,
+            ..self.place
+        };
+        self.offset = Point::default();
+        self.set_place(place, cx);
+        if let Some(keep) = self.setup.on_place.clone() {
+            keep(place, window, cx);
+        }
+    }
+
+    /// Moves the floating panel with the pointer dragging its header, from where it last was.
+    pub(super) fn drag_by_header(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(from) = self.dragged_from.replace(to)
+            && self.place.floating
+        {
+            self.offset += to - from;
+            cx.notify();
+        }
+    }
+
+    /// Puts the floating panel back where the app put it, as a double click on its header does.
+    pub(super) fn put_back(&mut self, cx: &mut Context<Self>) {
+        if self.offset != Point::default() {
+            self.offset = Point::default();
+            cx.notify();
+        }
+    }
+
+    /// Whether the keys are in the panel, in its input, for an app that marks the part of its window that has them.
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.input
+            .read(cx)
+            .focus_handle(cx)
+            .contains_focused(window, cx)
     }
 
     /// Shows the conversation about `topic`, or the one about nothing in particular, scrolled to its end. The app can

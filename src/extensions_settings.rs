@@ -66,6 +66,8 @@ pub struct Extension {
     pub name: String,
     pub description: String,
     pub is_on: bool,
+    /// Whether it has a switch. Without one it can't be turned off, only trusted and revoked.
+    pub has_switch: bool,
     pub trust: Trust,
     /// What it asks for beyond what it's handed, each a phrase that follows "It asks to", such as
     /// `fetch from api.linear.app`.
@@ -86,6 +88,7 @@ impl Extension {
             name: name.into(),
             description: String::new(),
             is_on: true,
+            has_switch: true,
             trust: Trust::NotNeeded,
             asks: Vec::new(),
             commands: Vec::new(),
@@ -102,6 +105,14 @@ impl Extension {
 
     pub fn on(mut self, is_on: bool) -> Self {
         self.is_on = is_on;
+        self
+    }
+
+    /// Whether it has a switch, which it does until told otherwise. For what an app can't turn off, such as one that
+    /// is always on and only has to be trusted: it keeps Trust… and Details…, and `ExtensionChange::SetOn` is never
+    /// sent for it.
+    pub fn switchable(mut self, has_switch: bool) -> Self {
+        self.has_switch = has_switch;
         self
     }
 
@@ -160,6 +171,9 @@ pub struct ExtensionsSettings {
     pub title: String,
     /// What shows when there are none, such as where to put one.
     pub empty: String,
+    /// What the group says of itself, already in the app's words; the part's own if left out. Its own says that each
+    /// Extension can be switched off, which isn't so of ones without a switch.
+    pub description: Option<String>,
     /// Translates the part's words, given in English with `%{name}` where something goes.
     pub translate: Rc<dyn Fn(&str) -> String>,
 }
@@ -176,6 +190,7 @@ impl ExtensionsSettings {
             on_change: Rc::new(on_change),
             title: "Extensions".to_string(),
             empty: "No extensions here yet.".to_string(),
+            description: None,
             translate: Rc::new(str::to_string),
         }
     }
@@ -192,6 +207,12 @@ impl ExtensionsSettings {
         self
     }
 
+    /// What the group says of itself, in place of the part's own, which is about switching Extensions off.
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
     /// Translates the part's words with `translate`.
     pub fn translated(mut self, translate: impl Fn(&str) -> String + 'static) -> Self {
         self.translate = Rc::new(translate);
@@ -201,9 +222,12 @@ impl ExtensionsSettings {
     /// A group with an item for each Extension, or one saying there are none.
     pub fn group(&self, cx: &App) -> SettingGroup {
         let say = self.translate.clone();
-        let group = SettingGroup::new().title(self.title.clone()).description(say(
-            "Each runs in a sandbox and reaches only what you've trusted it with. Switch one off and nothing of it runs.",
-        ));
+        let description = self.description.clone().unwrap_or_else(|| {
+            say("Each runs in a sandbox and reaches only what you've trusted it with. Switch one off and nothing of it runs.")
+        });
+        let group = SettingGroup::new()
+            .title(self.title.clone())
+            .description(description);
         let found = (self.extensions)(cx);
         if found.is_empty() {
             let empty = say(&self.empty);
@@ -327,25 +351,27 @@ fn controls(
             move |_, window, cx| open_details(&name, &read, &on_change, &say, window, cx)
         })
     });
-    let switch = Switch::new((
-        ElementId::from("extension-on"),
-        SharedString::from(name.clone()),
-    ))
-    .checked(extension.is_on)
-    .disabled(extension.problem.is_some())
-    .on_click({
-        let (on_change, name) = (on_change.clone(), name);
-        move |on, window, cx| {
-            on_change(
-                ExtensionChange::SetOn {
-                    name: name.clone(),
-                    is_on: *on,
-                },
-                window,
-                cx,
-            );
-            window.refresh();
-        }
+    let switch = extension.has_switch.then(|| {
+        Switch::new((
+            ElementId::from("extension-on"),
+            SharedString::from(name.clone()),
+        ))
+        .checked(extension.is_on)
+        .disabled(extension.problem.is_some())
+        .on_click({
+            let (on_change, name) = (on_change.clone(), name);
+            move |on, window, cx| {
+                on_change(
+                    ExtensionChange::SetOn {
+                        name: name.clone(),
+                        is_on: *on,
+                    },
+                    window,
+                    cx,
+                );
+                window.refresh();
+            }
+        })
     });
     h_flex()
         .flex_none()
@@ -353,7 +379,7 @@ fn controls(
         .items_center()
         .child(details)
         .children(trust)
-        .child(switch)
+        .children(switch)
 }
 
 /// The dialog saying all about one Extension, where it can be trusted or have its trust taken back. It reads the
@@ -534,10 +560,33 @@ fn details(extension: &Extension, say: &Rc<dyn Fn(&str) -> String>, cx: &App) ->
 mod tests {
     use std::rc::Rc;
 
-    use super::{Extension, Trust, summary};
+    use super::{Extension, ExtensionsSettings, Trust, summary};
 
     fn english() -> Rc<dyn Fn(&str) -> String> {
         Rc::new(str::to_string)
+    }
+
+    #[test]
+    fn an_extension_has_a_switch_until_it_is_told_it_has_none() {
+        assert!(Extension::new("a").has_switch);
+        assert!(!Extension::new("a").switchable(false).has_switch);
+        // What it says of itself doesn't depend on it: it's still trusted or asking, and says what it does.
+        let plain = Extension::new("a")
+            .switchable(false)
+            .trust(Trust::Asks)
+            .asks(["run Jobs"]);
+        assert_eq!(
+            summary(&plain, &english()),
+            "Asks to run Jobs. Trust it to let it run."
+        );
+    }
+
+    #[test]
+    fn a_group_says_what_the_app_says_of_it_in_place_of_its_own() {
+        let none = ExtensionsSettings::new(|_| Vec::new(), |_, _, _| {});
+        assert_eq!(none.description, None);
+        let said = ExtensionsSettings::new(|_| Vec::new(), |_, _, _| {}).description("Widgets");
+        assert_eq!(said.description.as_deref(), Some("Widgets"));
     }
 
     #[test]

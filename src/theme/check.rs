@@ -101,8 +101,8 @@ impl fmt::Display for Problem {
 }
 
 /// Checks the installed theme called `name`, as the app refines it, for colours that are hard to
-/// read. Text and muted text on pages, selected rows and popovers, links and the status colours on
-/// pages, and a primary button's text all want 4.5:1. So does each syntax colour on the code view's
+/// read. Text and muted text on pages, sidebars, selected rows and popovers, links and the status
+/// colours on pages, and a primary button's text all want 4.5:1. So does each syntax colour on the code view's
 /// background, except comments, which want 3:1. Nothing wrong is an empty list; a theme that isn't
 /// installed is one problem.
 pub fn check(name: &str, cx: &App) -> Vec<Problem> {
@@ -133,6 +133,8 @@ pub fn check(name: &str, cx: &App) -> Vec<Problem> {
 
     for (place, background) in [
         ("pages", theme.background),
+        // The window's own colour in an app drawn as panels on it, with a sidebar and a footer on it too.
+        ("sidebars", theme.sidebar),
         ("selected rows", theme.list_active),
         ("popovers", theme.popover),
     ] {

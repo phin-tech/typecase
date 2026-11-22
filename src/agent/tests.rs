@@ -718,10 +718,7 @@ fn a_docked_panel_goes_at_once_and_a_floating_one_once_it_has_slid_out(
     assert_eq!(*said.borrow(), [AgentEvent::SlidOut], "docked");
     said.borrow_mut().clear();
 
-    let floating = Place {
-        side: Side::Left,
-        floating: true,
-    };
+    let floating = Place::new(Side::Left, true);
     panel.update(cx, |panel, cx| {
         panel.set_place(floating, cx);
         panel.slide_in(cx);
@@ -740,13 +737,7 @@ fn sliding_back_in_keeps_a_floating_panel_that_was_sliding_out(cx: &mut gpui_kit
     use super::{Place, SLIDE, Side};
     let (panel, said, cx) = claude_panel(cx);
     panel.update(cx, |panel, cx| {
-        panel.set_place(
-            Place {
-                side: Side::Right,
-                floating: true,
-            },
-            cx,
-        );
+        panel.set_place(Place::new(Side::Right, true), cx);
         panel.slide_out(cx);
         panel.slide_in(cx);
     });
@@ -1028,5 +1019,88 @@ fn claude_codes_model_and_effort_are_offered_and_a_choice_kept_for_its_next_star
             chosen: Chosen::new(None, Some("high".into()))
         }),
         "back to its own model, keeping the effort"
+    );
+}
+
+#[test]
+fn a_docked_panel_has_its_edge_unless_the_app_frames_it() {
+    use super::{Place, Side};
+    assert!(Place::default().has_edge);
+    assert!(Place::new(Side::Left, false).has_edge);
+    assert!(!Place::new(Side::Right, false).edge(false).has_edge);
+}
+
+#[gpui_kit::test]
+fn the_panel_says_it_has_the_keys_while_its_input_does(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::Focusable as _;
+    let (panel, _, cx) = claude_panel(cx);
+    let has = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| panel.read(cx).has_focus(window, cx))
+    };
+    let elsewhere = cx.update(|_, cx| cx.focus_handle());
+    cx.update(|window, cx| elsewhere.focus(window, cx));
+    assert!(!has(cx));
+    cx.update(|window, cx| {
+        let input = panel.read(cx).input.read(cx).focus_handle(cx);
+        input.focus(window, cx);
+    });
+    assert!(has(cx));
+}
+
+#[gpui_kit::test]
+fn an_empty_conversation_offers_the_apps_commands_to_start_with(cx: &mut gpui_kit::TestAppContext) {
+    use super::AgentEvent;
+    let (_panel, said, cx) = claude_panel(cx);
+    cx.run_until_parked();
+    let card = cx
+        .debug_bounds("starter-summarize")
+        .expect("a card for the app's first command");
+    assert!(cx.debug_bounds("starter-save").is_some());
+    cx.simulate_click(card.center(), gpui_kit::Modifiers::default());
+    assert!(
+        said.borrow()
+            .contains(&AgentEvent::Slash("summarize".into()))
+    );
+}
+
+#[gpui_kit::test]
+fn the_headers_button_floats_or_docks_the_panel_and_tells_the_app(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let (panel, _, cx) = claude_panel(cx);
+    let kept: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let keep = kept.clone();
+    panel.update(cx, |panel, cx| {
+        panel.setup.on_place = Some(Rc::new(move |place: super::Place, _, _| {
+            keep.borrow_mut().push(place.floating);
+        }));
+        cx.notify();
+    });
+    cx.update(|window, cx| panel.update(cx, |panel, cx| panel.toggle_floating(window, cx)));
+    cx.update(|window, cx| panel.update(cx, |panel, cx| panel.toggle_floating(window, cx)));
+    assert_eq!(*kept.borrow(), [true, false]);
+    assert!(!panel.read_with(cx, |panel, _| panel.place().floating));
+}
+
+#[gpui_kit::test]
+fn a_floating_panel_is_dragged_by_its_header_and_put_back(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{point, px};
+    let (panel, _, cx) = claude_panel(cx);
+    panel.update(cx, |panel, cx| {
+        panel.set_place(super::Place::new(super::Side::Right, true), cx);
+        panel.dragged_from = Some(point(px(100.), px(100.)));
+        panel.drag_by_header(point(px(80.), px(130.)), cx);
+        panel.drag_by_header(point(px(70.), px(140.)), cx);
+    });
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.offset),
+        point(px(-30.), px(40.))
+    );
+    panel.update(cx, |panel, cx| panel.put_back(cx));
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.offset),
+        gpui_kit::Point::default()
     );
 }

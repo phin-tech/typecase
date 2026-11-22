@@ -12,7 +12,7 @@ members = ["crates/*", "demo"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.28.3"
+version = "0.29.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -37,12 +37,12 @@ redundant_clone = "warn"
 semicolon_if_nothing_returned = "warn"
 
 [dependencies]
-typecase-leader = { path = "crates/leader", version = "0.28.3" }
-typecase-query = { path = "crates/query", version = "0.28.3" }
-typecase-dates = { path = "crates/dates", version = "0.28.3" }
-typecase-agent = { path = "crates/agent", version = "0.28.3" }
+typecase-leader = { path = "crates/leader", version = "0.29.0" }
+typecase-query = { path = "crates/query", version = "0.29.0" }
+typecase-dates = { path = "crates/dates", version = "0.29.0" }
+typecase-agent = { path = "crates/agent", version = "0.29.0" }
 # With the `driver` feature: the commands the driver answers.
-typecase-drive = { path = "crates/drive", version = "0.28.3", optional = true }
+typecase-drive = { path = "crates/drive", version = "0.29.0", optional = true }
 # For the Agent panel: its agent's output, read on a thread of its own, reaches the app through a channel.
 futures = "0.3"
 # The same pinned GPUI snapshot as the apps that use it; bump them together.
@@ -58,7 +58,7 @@ serde_json = { version = "1", optional = true }
 # With the `driver` feature: what the driver tells the log.
 tracing = { version = "0.1", optional = true }
 # With the `rich-answers` feature: math and Mermaid diagrams in the Agent panel's answers.
-typecase-rich = { path = "crates/rich", version = "0.28.3", optional = true }
+typecase-rich = { path = "crates/rich", version = "0.29.0", optional = true }
 # With the `terminal` feature: gpui-cn's terminal on libghostty-vt, vendored. Building it needs Zig 0.17.
 gpui-cn-terminal = { path = "vendor/gpui-cn-terminal", version = "0.8.0", optional = true }
 
@@ -99,6 +99,7 @@ ab_glyph_rasterizer = { opt-level = 3 }
 # Typecase builds and tests against the same patched gpui-base its apps use. See vendor/README.md.
 [patch.crates-io]
 gpui-base = { path = "vendor/gpui-base" }
+gpui-component = { path = "vendor/gpui-component" }
 
 [[example]]
 name = "terminal"

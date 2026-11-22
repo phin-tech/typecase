@@ -115,7 +115,27 @@ pub(super) struct SlashLine {
     whose: Slashed,
 }
 
+/// How many of the app's commands an empty conversation offers to start with.
+const STARTERS_MOST: usize = 4;
+
 impl AgentPanel {
+    /// The app's first few commands, which an empty conversation offers to start with, as the `/` menu does.
+    pub(super) fn starters(&self, cx: &App) -> Vec<SlashLine> {
+        self.setup
+            .commands
+            .as_ref()
+            .map(|commands| commands(cx))
+            .unwrap_or_default()
+            .into_iter()
+            .take(STARTERS_MOST)
+            .map(|command| SlashLine {
+                name: command.name,
+                description: command.description,
+                whose: Slashed::App,
+            })
+            .collect()
+    }
+
     /// What the `/` menu offers for what's typed: the panel's own, the app's and the agent's whose names begin with
     /// it. Nothing unless the input is a `/` and a name still being typed, or Escape closed the menu on it.
     pub(super) fn slash_lines(&self, cx: &App) -> Vec<SlashLine> {

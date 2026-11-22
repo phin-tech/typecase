@@ -13,6 +13,16 @@ impl Render for Resize {
     }
 }
 
+/// The floating panel being dragged by its header.
+#[derive(Clone)]
+struct Move;
+
+impl Render for Move {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
 impl AgentPanel {
     /// The agent's name in the header, as a menu of the agents if they're offered.
     fn agent_name(&self, kind: AgentKind, label: String, cx: &mut Context<Self>) -> AnyElement {
@@ -160,10 +170,15 @@ impl Render for AgentPanel {
         let pickers = self.pickers_row(cx);
         let found = self.found_app(cx);
         let conversation = self.conversation(cx);
-        let composer = self.composer(cx);
+        let focused = self.has_focus(window, cx);
+        let composer = self.composer(focused, cx);
         let edge = self.edge(cx);
         let theme = cx.theme();
-        let Place { side, floating } = self.place;
+        let Place {
+            side,
+            floating,
+            has_edge,
+        } = self.place;
         let panel = v_flex()
             .id("agent")
             .key_context("AgentPanel")
@@ -196,6 +211,7 @@ impl Render for AgentPanel {
             .border_color(theme.border)
             .map(|panel| match (floating, side) {
                 (true, _) => panel.border_1().rounded_lg().shadow_lg(),
+                (false, _) if !has_edge => panel,
                 (false, Side::Right) => panel.border_l_1(),
                 (false, Side::Left) => panel.border_r_1(),
             })
@@ -204,6 +220,13 @@ impl Render for AgentPanel {
                     this.resize(event, window, cx);
                 }),
             )
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Move>, _, cx| {
+                this.drag_by_header(event.event.position, cx);
+            }))
+            // Where it's been dragged to, floating, from where the app put it.
+            .when(floating, |panel| {
+                panel.left(self.offset.x).top(self.offset.y)
+            })
             .child(edge)
             .child(header)
             .children(pickers)
@@ -218,7 +241,7 @@ impl Render for AgentPanel {
 impl AgentPanel {
     /// What the conversation is about, the agent, the switch to the general conversation and back, how the agent
     /// reaches the tools, how full its context is, and what's answering here and elsewhere.
-    fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         // To the general conversation and back, when the app shows something to have one about.
         let switch = self
             .app_topic
@@ -248,20 +271,45 @@ impl AgentPanel {
             &[("count", &answering_elsewhere.to_string())],
         );
         let answering = wording.answering.clone();
+        let place = self.place_button(cx);
+        let floating = self.place.floating;
         let theme = cx.theme();
         h_flex()
+            .id("agent-header")
             .px_3()
             .py_2()
             .gap_2()
             .justify_between()
             .text_sm()
             .text_color(theme.muted_foreground)
+            // Floating, it's dragged by its header out of the way of what's under it, and a double click puts it back.
+            .when(floating, |header| {
+                header
+                    .cursor_grab()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, _| {
+                            this.dragged_from = Some(event.position);
+                        }),
+                    )
+                    .on_drag(Move, |drag, _, _, cx| cx.new(|_| drag.clone()))
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.put_back(cx);
+                        }
+                    }))
+            })
             .child(
+                // Shrinks, its title cut short, so what's after it in the header keeps its room.
                 h_flex()
+                    .flex_1()
                     .gap_2()
                     .min_w_0()
+                    .overflow_hidden()
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .font_semibold()
                             .text_color(theme.foreground)
                             .child(title),
@@ -286,6 +334,63 @@ impl AgentPanel {
                             &[("count", &answered_elsewhere.to_string())],
                         )),
                 )
+            })
+            .children(place)
+    }
+
+    /// The header's button to float the panel or dock it, for an app that keeps the choice ([`AgentSetup::on_place`]).
+    fn place_button(&self, cx: &Context<Self>) -> Option<Button> {
+        self.setup.on_place.as_ref()?;
+        let wording = &self.setup.wording;
+        let (icon, tooltip) = if self.place.floating {
+            (IconName::Pin, wording.say("Dock the panel", &[]))
+        } else {
+            (
+                IconName::PictureInPicture2,
+                wording.say("Float the panel", &[]),
+            )
+        };
+        Some(
+            Button::new("agent-place")
+                .ghost()
+                .xsmall()
+                .flex_none()
+                .icon(icon)
+                .tooltip(tooltip)
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_floating(window, cx))),
+        )
+    }
+
+    /// A small button for the app to show in place of the hidden floating panel, which it brings back with a click the
+    /// app adds: "Ask" and the agent's name, with a dot while it's answering or has answered in a conversation not yet
+    /// looked at. The app places it, as it does the panel.
+    pub fn pill(&self, cx: &App) -> Stateful<Div> {
+        let kind = (self.setup.agent)(cx);
+        let label = self.label(kind, cx);
+        let waiting = self.busy() || self.threads.values().any(|thread| thread.unseen);
+        let theme = cx.theme();
+        h_flex()
+            .id("agent-pill")
+            .px_3()
+            .py_1p5()
+            .gap_2()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .shadow_md()
+            .cursor_pointer()
+            .text_sm()
+            .text_color(theme.foreground)
+            .hover(|pill| pill.bg(theme.accent))
+            .child(
+                Icon::new(IconName::MessageCircle)
+                    .small()
+                    .text_color(theme.muted_foreground),
+            )
+            .child(self.setup.wording.say("Ask %{agent}", &[("agent", &label)]))
+            .when(waiting, |pill| {
+                pill.child(div().size_2().rounded_full().bg(theme.primary))
             })
     }
 
@@ -482,23 +587,68 @@ impl AgentPanel {
             .children(self.waiting(cx))
     }
 
-    /// What an empty conversation says, inviting the first message.
-    fn empty(&self, cx: &App) -> Option<Div> {
+    /// What an empty conversation says, inviting the first message, and the app's first few commands to start with,
+    /// each a card that does what choosing it from the `/` menu does.
+    fn empty(&self, cx: &Context<Self>) -> Option<Div> {
         let said = self.threads.get(&self.looking_at);
         if said.is_some_and(|thread| !thread.said.is_empty()) {
             return None;
         }
         let label = self.label((self.setup.agent)(cx), cx);
+        let starters = self.starters(cx);
         let wording = &self.setup.wording;
+        let theme = cx.theme();
         Some(
-            div()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(match &self.looking_at {
-                    Some(topic) => {
-                        fill(&wording.empty_topic, &[("agent", &label), ("topic", topic)])
-                    }
-                    None => fill(&wording.empty_general, &[("agent", &label)]),
+            v_flex()
+                .gap_3()
+                .child(div().text_sm().text_color(theme.muted_foreground).child(
+                    match &self.looking_at {
+                        Some(topic) => {
+                            fill(&wording.empty_topic, &[("agent", &label), ("topic", topic)])
+                        }
+                        None => fill(&wording.empty_general, &[("agent", &label)]),
+                    },
+                ))
+                .when(!starters.is_empty(), |empty| {
+                    empty.child(
+                        v_flex()
+                            .gap_1p5()
+                            .children(starters.into_iter().map(|line| {
+                                let chosen = line.clone();
+                                v_flex()
+                                    // By its name, which is its own among the app's commands.
+                                    .id(SharedString::from(format!("starter-{}", line.name)))
+                                    .debug_selector({
+                                        let name = line.name.clone();
+                                        move || format!("starter-{name}")
+                                    })
+                                    .px_3()
+                                    .py_2()
+                                    .gap_0p5()
+                                    .rounded(theme.radius)
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.group_box)
+                                    .cursor_pointer()
+                                    .hover(|card| card.bg(theme.accent))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(theme.foreground)
+                                            .child(format!("/{}", line.name)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(line.description),
+                                    )
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.choose_slash(chosen.clone(), window, cx);
+                                    }))
+                            })),
+                    )
                 }),
         )
     }
@@ -562,11 +712,14 @@ impl AgentPanel {
     fn tool_line(&self, index: usize, name: &str, input: &str, state: ToolState, cx: &App) -> Div {
         let topic = &self.looking_at;
         let theme = cx.theme();
-        let line = if input.is_empty() {
+        // Its input as a person reads it, its values rather than the JSON, which the tooltip keeps.
+        let label = typecase_agent::tool_label(input);
+        let line = if label.is_empty() {
             name.to_string()
         } else {
-            format!("{name} {input}")
+            format!("{name} · {label}")
         };
+        let raw = (label != input).then(|| format!("{name} {input}"));
         // Where the call has got to: running while the agent's still answering, then done or failed.
         let mark = match state {
             ToolState::Running if self.busy() => Spinner::new()
@@ -591,11 +744,20 @@ impl AgentPanel {
             .text_color(theme.muted_foreground)
             .child(div().flex_none().mt_0p5().child(mark))
             .child(
-                TextView::markdown(
-                    SharedString::from(format!("tool {topic:?} {index}")),
-                    literally(&line),
-                )
-                .selectable(true),
+                div()
+                    .id(SharedString::from(format!("tool-line {topic:?} {index}")))
+                    .min_w_0()
+                    // The call as it came, when the line says it otherwise.
+                    .when_some(raw, |line, raw| {
+                        line.tooltip(move |window, cx| Tooltip::new(raw.clone()).build(window, cx))
+                    })
+                    .child(
+                        TextView::markdown(
+                            SharedString::from(format!("tool {topic:?} {index}")),
+                            literally(&line),
+                        )
+                        .selectable(true),
+                    ),
             )
     }
 
@@ -995,8 +1157,10 @@ impl AgentPanel {
             .collect()
     }
 
-    /// Where you type, with the `/` menu above it while one's being typed, and the button back to the latest.
-    fn composer(&self, cx: &Context<Self>) -> Div {
+    /// Where you type, with the `/` menu above it while one's being typed, and the button back to the latest. Its
+    /// frame is the panel's own, so having the keys tints its edge rather than ringing it in the accent, which the
+    /// app's primary buttons have.
+    fn composer(&self, focused: bool, cx: &Context<Self>) -> Div {
         let slash = self.slash_lines(cx);
         let slash_open = !slash.is_empty();
         let input_empty = self.input.read(cx).value().is_empty();
@@ -1015,7 +1179,20 @@ impl AgentPanel {
                 input.key_context(RECALL)
             })
             .children(slash_menu)
-            .child(Textarea::new(&self.input))
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(if focused {
+                        theme.ring.opacity(0.45)
+                    } else {
+                        theme.input
+                    })
+                    .bg(theme.background)
+                    .child(Textarea::new(&self.input).appearance(false)),
+            )
     }
 
     /// The `/` menu, showing `slash`, if there's anything to show.
@@ -1121,6 +1298,7 @@ impl AgentPanel {
             .width
             .unwrap_or_else(|| OWN_WIDTH * f32::from(window.rem_size()))
             + 24.;
+        let offset = self.offset;
         // Towards its side is out of sight.
         let away = match self.place.side {
             Side::Left => -travel,
@@ -1135,7 +1313,7 @@ impl AgentPanel {
                         Slide::In => 1. - delta,
                         Slide::Out => delta,
                     };
-                    panel.left(px(away * gone))
+                    panel.left(offset.x + px(away * gone))
                 },
             )
             .into_any_element()

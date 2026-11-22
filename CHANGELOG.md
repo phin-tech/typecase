@@ -13,6 +13,83 @@ them from the tag of the same name, `v0.14.0`.
   draw its own. Frames of a clean recording count from `00000.png`. A recording without `--events` is as it was.
   `typecase_drive::Command::Record` has a new `events` field, which only the driver reads: nothing for an app to change.
 
+## 0.29.0 — 2026-11-17
+
+### Added
+
+- `typecase::shell`, the window Phin Tech's apps share, as Red Pen draws it: `window`, `title_bar`, `columns`,
+  `panel`, `recessed`, `floating`, `corner`, `chip`, `count`, `badge`, `label_chip`, `code_chip`, `sidebar_row` and
+  `Footer`, with the colours they derive from the theme as functions. Nothing for an app to change; an app adopting
+  the look replaces its own versions with these.
+- The typecase skill's `DESIGN.md`, the design language those parts keep, which the skill points to before laying
+  out or styling a window.
+
+### Changed
+
+- `theme::check` wants text and muted text to read on sidebars too, the window's colour in an app drawn as panels on
+  it. Typecase Light's muted ink is a hair darker (`#655E5A`, was `#6B6460`) to pass: it was 4.3:1 on the sidebar.
+  An app whose tests pin the shared palette changes `0x6b6460` to `0x655e5a` there; one with its own themes may find
+  new problems in its theme test.
+
+## 0.28.7 — 2026-11-17
+
+### Added
+
+- `Place::edge(false)` (`Place::has_edge`) draws a docked Agent panel without the border on its inner edge, for an app
+  that frames the panel itself, such as in a rounded panel of its own. `Place::new` and `Place::default` keep the
+  edge, so nothing changes for an app that doesn't ask.
+- `AgentPanel::has_focus(window, cx)` says whether the keys are in the panel's input, for an app that marks the part of
+  its window that has them.
+- `AgentSetup::on_place` puts a button in the panel's header to float it or dock it, and is told the new `Place` to
+  keep; `AgentPanel::toggle_floating` does the same for the app's own key. Without `on_place` there's no button.
+- A floating panel is dragged by its header out of the way of what's under it, and a double click on the header puts
+  it back where the app placed it. Nothing for an app to change.
+- `AgentPanel::pill(cx)`, a small "Ask Claude Code" button for the app to show where the hidden floating panel was,
+  with a dot while the agent answers or has answered unread. The app places it and adds the click that brings the
+  panel back.
+- An empty conversation offers the app's first four commands (`AgentSetup::commands`) as cards, each doing what
+  choosing it from the `/` menu does. Nothing for an app to change.
+- `typecase_agent::tool_label`, a tool call's input as a person reads it, which the panel now shows: a flat object's
+  values joined with " · " (`{"pull":"acme/api#2"}` is `acme/api#2`), and anything else as it came. The input as it came
+  is in the line's tooltip, and kept unchanged in the conversation.
+
+### Changed
+
+- The Agent panel's input draws its own frame, whose edge tints toward the theme's `ring` while it has the keys,
+  rather than the kit's full-strength ring, which the app's primary buttons share. Nothing for an app to change.
+
+## 0.28.6 — 2026-11-17
+
+### Fixed
+
+- An editor's menu of fixes is as wide as its longest row. It was measured by its first, which says what is wrong and
+  is often the shortest, so longer fixes were cut off. Nothing for an app to change.
+
+## 0.28.5 — 2026-11-17
+
+### Added
+
+- An editor's menu of fixes, the one `cmd-.` opens, takes `tab` and `shift-tab` to move down and up it and round the ends,
+  and `enter` and `escape` in any mode, with `down`, `up`, `j`, `k`, `ctrl-n` and `ctrl-p` too where keys are commands.
+  Normal mode used to take every one of them for itself. Nothing for an app to change.
+- `gpui_kit::component::input::CodeActionMenuStyle`, a global an app sets for the size of that menu's text and a fixed
+  height for its rows, so they can sit on the grid of the editor's own lines. Unset, the menu is as it was.
+
+### Changed
+
+- The menu's chosen row is drawn in the theme's primary colour and its text, and the row under the pointer in the
+  same colour lightened, where the accent was often too close to the menu's own colour to see. `gpui-component` is
+  vendored for this, as `gpui-base` is: apps add it to their `[patch.crates-io]` from the same tag.
+
+## 0.28.4 — 2026-11-15
+
+### Added
+
+- `Extension::switchable(false)` leaves the switch off an `Extension` the app can't turn off, which keeps Trust… and
+  Details…, and `ExtensionsSettings::description` says something of the group in place of its line about switching
+  Extensions off. Both are for an app whose Extensions are always on and only have to be allowed, as widgets are.
+  Nothing for an app to change.
+
 ## 0.28.3 — 2026-11-15
 
 ### Added

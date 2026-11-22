@@ -1,6 +1,6 @@
 ---
 name: typecase
-description: Rules for Rust in a GPUI app on gpui-kit and Typecase (Microfiche, Red Pen, Corkboard, Twisted Pair, an app from gpui-template, or Typecase itself). Use when writing, reviewing or refactoring its Rust, when using a Typecase part (palette, filter bar, Agent panel, settings window, themes, tour), when looking up GPUI's real API, or when setting up or answering its lints.
+description: Rules for Rust in a GPUI app on gpui-kit and Typecase (Microfiche, Red Pen, Corkboard, Twisted Pair, an app from gpui-template, or Typecase itself). Use when writing, reviewing or refactoring its Rust, when using a Typecase part (palette, filter bar, Agent panel, settings window, themes, tour, shell), when laying out or styling a window, when looking up GPUI's real API, or when setting up or answering its lints.
 ---
 
 # Typecase and GPUI apps
@@ -21,6 +21,10 @@ These rules sit on gpui-kit's own guides, which cover what they leave out:
 
 Where they and a rule below differ, the rule below is how Typecase and the apps do it. In an app where they aren't
 installed, fetch `https://gpui-kit.com/docs/coding-guides.md` and `https://gpui-kit.com/docs/design-guides.md`.
+
+The apps' own look, Red Pen's rounded panels on the window's colour and the `typecase::shell` parts that keep it, is
+[`DESIGN.md`](DESIGN.md), on top of gpui-kit's guide. Read it before laying out a window or styling anything the
+person sees in an app.
 
 ## 1. Choose what to build with
 
