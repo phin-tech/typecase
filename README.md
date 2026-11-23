@@ -666,6 +666,10 @@ tour.update(cx, |tour, cx| tour.start(window, cx));
 // Drawing: `div().child(new_button).tour_target("new")`, and last of the window's children, `self.tour.clone()`.
 ```
 
+- `.aside()` makes a step wait beside the window rather than over it, for something that takes a while, such as
+  signing in or filling in a form: its card in the window's bottom right corner, nothing dimmed or pointed at, and the
+  keyboard left where it was. It goes on as the step says, usually `.until(..)`. `TourStyle::aside_inset(right, bottom)`
+  moves the card from the corner, over a form's buttons say, and `tour.is_aside()` says whether the step shown is one.
 - `.beacon()` makes a step wait as a pulsing dot on its target, with the window left as it is, until the dot's
   clicked or Return pressed, as Joyride's beacons do. `tour::beacon(id, color)` is the dot alone, for a hint. With
   reduced motion on, it holds still.

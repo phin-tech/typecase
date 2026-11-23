@@ -50,6 +50,12 @@ How a step goes on:
 
 ← goes back and Escape or Skip ends the tour, at any step. A click on the dimmed part does nothing.
 
+`.aside()` puts a step beside the window rather than over it, for something that takes a while: its card in the window's
+bottom right corner, with nothing dimmed or pointed at, and the keyboard left where it was, so the whole window is the
+person's. Give it `.until(..)` and signal when it's done, as signing in or filling in a form would; the card's Back and
+Skip still work, and a card of the app's own sees `card.aside` to draw a smaller one. `TourStyle::aside_inset(right,
+bottom)` moves it from the corner.
+
 `.beacon()` shows a step first as a pulsing dot on its target's corner, with the window left as it is, until the dot's
 clicked or Return pressed. `.padding(px)` is how far the dimming stays from the target, 6px unless it says otherwise.
 

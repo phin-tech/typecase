@@ -94,6 +94,7 @@ pub struct Step {
     advance: Advance,
     interactive: bool,
     beacon: bool,
+    aside: bool,
 }
 
 impl Step {
@@ -108,6 +109,7 @@ impl Step {
             advance: Advance::Next,
             interactive: false,
             beacon: false,
+            aside: false,
         }
     }
 
@@ -140,6 +142,15 @@ impl Step {
     /// straight away.
     pub fn beacon(mut self) -> Self {
         self.beacon = true;
+        self
+    }
+
+    /// Waits beside the window rather than over it: its card in a corner of the window, nothing dimmed and nothing
+    /// pointed at, and the keyboard left where it was, so the whole window is the person's to use. For a step that
+    /// asks for something that takes a while, such as signing in or filling in a form. It goes on as the step says,
+    /// usually [`Step::until`]; the card's Back and Skip still work, and [`TourStyle::aside_inset`] says which corner.
+    pub fn aside(mut self) -> Self {
+        self.aside = true;
         self
     }
 
@@ -226,6 +237,8 @@ pub struct Card {
     pub count: usize,
     /// How the step goes on: a card offers Next only for [`Advance::Next`].
     pub advance: Advance,
+    /// Whether the step waits beside the window, its card in a corner ([`Step::aside`]).
+    pub aside: bool,
     tour: WeakEntity<Tour>,
 }
 
@@ -342,7 +355,10 @@ impl Tour {
         }
         self.at = Some(at);
         self.opened = !self.steps[at].beacon;
-        self.focus.focus(window, cx);
+        // A step aside leaves the keyboard where it is, which the step usually put somewhere, such as a form's field.
+        if !self.steps[at].aside {
+            self.focus.focus(window, cx);
+        }
         cx.emit(TourEvent::Shown(at));
         cx.notify();
         true
@@ -390,6 +406,11 @@ impl Tour {
             self.opened = true;
             cx.notify();
         }
+    }
+
+    /// Whether the step shown waits beside the window ([`Step::aside`]), leaving the keyboard to the app.
+    pub fn is_aside(&self) -> bool {
+        self.shown().is_some_and(|step| step.aside)
     }
 
     /// Whether the step shown waits as a beacon, not yet opened.
@@ -451,6 +472,7 @@ impl Tour {
                 at,
                 count,
                 advance: step.advance.clone(),
+                aside: step.aside,
                 tour: cx.entity().downgrade(),
             };
             return frame.child(draw(&card, window, cx));
@@ -705,6 +727,27 @@ impl Render for Tour {
         let step = self.steps[at].clone();
         let viewport = window.viewport_size();
         let screen = Bounds::new(point(px(0.), px(0.)), viewport);
+
+        // Aside: only the card, in its corner, over a window left as it is.
+        if step.aside {
+            let inset = self.style.aside_inset;
+            let card = self.card(at, window, cx).occlude();
+            return deferred(
+                anchored().position(point(px(0.), px(0.))).child(
+                    div()
+                        .id("typecase-tour")
+                        .debug_selector(|| "typecase-tour".into())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(viewport.width)
+                        .h(viewport.height)
+                        .child(div().absolute().right(inset.x).bottom(inset.y).child(card)),
+                ),
+            )
+            .with_priority(PRIORITY)
+            .into_any_element();
+        }
 
         // Where the step points, if it does: `None` with a name not yet looked for this step, so nothing's drawn
         // for a frame rather than the card in the wrong place.
@@ -1098,6 +1141,54 @@ mod tests {
         cx.simulate_click(point(px(5.), px(5.)), Modifiers::none());
         assert_eq!(clicks.get(), 0);
         assert_eq!(step(&tour, cx), Some(0));
+    }
+
+    #[gpui_kit::test]
+    fn a_step_aside_leaves_the_window_to_use_with_its_card_in_the_corner(cx: &mut TestAppContext) {
+        let (said, clicks, tour, cx) = run(
+            vec![
+                Step::new("Sign in", "in the browser")
+                    .until("signed-in")
+                    .aside(),
+                Step::new("After", ""),
+            ],
+            cx,
+        );
+        assert!(tour.read_with(cx, |tour, _| tour.is_aside()));
+        let card = cx
+            .debug_bounds("typecase-tour-card")
+            .expect("the card is shown");
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(
+            (window.width - card.right() - px(24.)).abs() < px(1.)
+                && (window.height - card.bottom() - px(24.)).abs() < px(1.),
+            "in the bottom right corner: {card:?} of {window:?}"
+        );
+        cx.simulate_click(point(px(140.), px(115.)), Modifiers::none());
+        assert_eq!(clicks.get(), 1, "the window takes clicks");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(step(&tour, cx), Some(0), "the keyboard isn't the tour's");
+        tour.update_in(cx, |tour, window, cx| tour.signal("signed-in", window, cx));
+        assert_eq!(step(&tour, cx), Some(1));
+        assert!(!tour.read_with(cx, |tour, _| tour.is_aside()));
+        assert_eq!(*said.borrow(), [TourEvent::Shown(0), TourEvent::Shown(1)]);
+    }
+
+    #[gpui_kit::test]
+    fn a_step_asides_card_is_as_far_from_the_corner_as_the_style_says(cx: &mut TestAppContext) {
+        let (_, _, _, cx) = run_with(
+            vec![Step::new("Wait", "here").until("done").aside()],
+            |tour| tour.with_style(TourStyle::default().aside_inset(px(10.), px(60.))),
+            cx,
+        );
+        let card = cx
+            .debug_bounds("typecase-tour-card")
+            .expect("the card is shown");
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(
+            (window.height - card.bottom() - px(60.)).abs() < px(1.),
+            "raised: {card:?}"
+        );
     }
 
     #[gpui_kit::test]

@@ -37,6 +37,7 @@ pub struct TourStyle {
     pub(super) accent: Option<Hsla>,
     pub(super) highlight: Hsla,
     pub(super) font: Option<SharedString>,
+    pub(super) aside_inset: Point<Pixels>,
 }
 
 impl Default for TourStyle {
@@ -58,6 +59,7 @@ impl Default for TourStyle {
             accent: None,
             highlight: hsla(54. / 360., 1., 0.55, 1.),
             font: None,
+            aside_inset: point(px(24.), px(24.)),
         }
     }
 }
@@ -191,6 +193,13 @@ impl TourStyle {
     /// The card's type face: the window's unless this says otherwise.
     pub fn font(mut self, family: impl Into<SharedString>) -> Self {
         self.font = Some(family.into());
+        self
+    }
+
+    /// How far a step aside's card is from the window's bottom right corner, across and up: 24px each unless this
+    /// says otherwise. Raise it over a form's buttons, so the card doesn't hide them.
+    pub fn aside_inset(mut self, right: Pixels, bottom: Pixels) -> Self {
+        self.aside_inset = point(right, bottom);
         self
     }
 }
