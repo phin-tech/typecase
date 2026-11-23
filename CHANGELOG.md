@@ -3,6 +3,15 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.30.1 — 2026-11-23
+
+### Added
+
+- `typecase::tour`: `Step::aside()`, a step that waits beside the window rather than over it, for something that takes
+  a while such as signing in: its card in the window's bottom right corner, nothing dimmed, and the keyboard left to
+  the app. `TourStyle::aside_inset` moves the card, `Tour::is_aside` says whether the step shown is one, and `Card` has
+  an `aside` field for a card of the app's own. Nothing for an app to change.
+
 ## 0.30.0 — 2026-11-22
 
 ### Added
