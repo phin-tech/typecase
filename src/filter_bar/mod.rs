@@ -19,7 +19,7 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _,
+    ActiveTheme as _, Icon, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -471,6 +471,7 @@ impl FilterBar {
         let picked = self.pick.min(found.len().saturating_sub(1));
         let theme = cx.theme();
         let hover = theme.accent.opacity(0.6);
+        let (picked_fill, picked_text) = picked_colours(theme);
         let rows: Vec<_> = found
             .into_iter()
             .enumerate()
@@ -484,8 +485,11 @@ impl FilterBar {
                     .h_7()
                     .px_2()
                     .rounded(theme.radius)
-                    .when(index == picked, |row| row.bg(theme.accent))
-                    .hover(move |row| row.bg(hover))
+                    .when(index == picked, |row| {
+                        row.bg(picked_fill).text_color(picked_text)
+                    })
+                    // The row the keys picked keeps its fill under the pointer, so it stays marked.
+                    .hover(move |row| row.bg(if index == picked { picked_fill } else { hover }))
                     .child(suggestion.label)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick = index;
@@ -720,6 +724,12 @@ impl Render for FilterBar {
     }
 }
 
+/// The suggestion the keys have picked: filled as a menu's chosen item is, since the accent the pointer's row takes
+/// is too near the popover in some themes to tell which one Return will take.
+fn picked_colours(theme: &Theme) -> (Hsla, Hsla) {
+    (theme.primary, theme.primary_foreground)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -731,7 +741,7 @@ mod tests {
     };
 
     use super::query::Op;
-    use super::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind};
+    use super::{Choice, Filter, FilterBar, FilterBarEvent, Filters, Kind, picked_colours};
 
     fn kinds() -> Vec<Kind> {
         vec![
@@ -788,6 +798,35 @@ mod tests {
 
     fn filters(bar: &Entity<FilterBar>, cx: &mut VisualTestContext) -> Filters {
         bar.read_with(cx, |bar, _| bar.filters().clone())
+    }
+
+    #[gpui_kit::test]
+    fn the_picked_suggestion_stands_out_from_the_list_in_every_theme(cx: &mut TestAppContext) {
+        use crate::theme::{self, Appearance, ThemeSettings, contrast};
+        use gpui_kit::component::{ActiveTheme as _, ThemeMode};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::init(cx);
+            for (mode, appearance) in [
+                (ThemeMode::Light, Appearance::Light),
+                (ThemeMode::Dark, Appearance::Dark),
+            ] {
+                for name in theme::themes(mode, cx) {
+                    let shown = ThemeSettings::new(appearance, name.to_string(), name.to_string());
+                    theme::apply(shown, cx);
+                    let theme = cx.theme();
+                    let (fill, text) = picked_colours(theme);
+                    let apart = contrast(fill, theme.popover);
+                    assert!(
+                        apart >= 3.,
+                        "{name}: the picked row is {apart:.2}:1 from the list"
+                    );
+                    let read = contrast(text, fill);
+                    assert!(read >= 4.5, "{name}: its words are {read:.2}:1");
+                }
+            }
+        });
     }
 
     #[gpui_kit::test]
