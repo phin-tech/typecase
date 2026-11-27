@@ -18,7 +18,7 @@
 //!
 //! What it lets be chosen, its model and effort, is said as [`Heard::Settings`] when the session begins and whenever
 //! it changes, and changed with [`Acp::choose`]. A new session takes what the person chose before ([`Chosen`]) if it's
-//! offered, and the agent's most careful mode ([`settings::CAREFUL`]).
+//! offered, and the mode chosen or else the agent's most careful ([`settings::CAREFUL`]).
 
 use std::collections::{HashMap, VecDeque};
 
@@ -321,7 +321,7 @@ impl Acp {
                         // Told when it began.
                         self.briefed = true;
                         let session = self.session.clone().unwrap_or_default();
-                        // Its model and effort are as they were; only its mode is made careful again.
+                        // Its model and effort are as they were; its mode is put back as chosen, or careful.
                         let mut heard = self.settle(&session, &result["configOptions"], false);
                         heard.extend(self.release());
                         heard
@@ -367,7 +367,8 @@ impl Acp {
     }
 
     /// Takes what a session that's begun (or, not `new`, been gone on with) lets be chosen, says it, and chooses its
-    /// most careful mode and, if `new`, what the person chose, where they're offered and not chosen already.
+    /// mode chosen or else its most careful and, if `new`, what the person chose, where they're offered and not chosen
+    /// already.
     fn settle(&mut self, session: &str, options: &Value, new: bool) -> Vec<Heard> {
         self.settings = settings::from_config_options(options);
         if self.settings.is_empty() {
@@ -377,10 +378,14 @@ impl Acp {
         for setting in &self.settings {
             let offered = |value: &str| setting.choices.iter().any(|choice| choice.value == value);
             let want = match setting.kind {
-                SettingKind::Mode => settings::CAREFUL
-                    .iter()
-                    .find(|mode| offered(mode))
-                    .map(ToString::to_string),
+                // The mode chosen, every time, since one gone on with may have been put back in the careful one.
+                SettingKind::Mode => self
+                    .chosen
+                    .mode
+                    .as_deref()
+                    .filter(|mode| offered(mode))
+                    .or_else(|| settings::CAREFUL.iter().copied().find(|mode| offered(mode)))
+                    .map(str::to_string),
                 kind if new => self
                     .chosen
                     .of(kind)
@@ -1627,10 +1632,7 @@ for line in sys.stdin:
 
     #[test]
     fn a_new_session_is_made_careful_and_given_what_was_chosen_if_its_offered() {
-        let chosen = Chosen {
-            model: Some("gpt-6.1-sol".into()),
-            effort: Some("ludicrous".into()),
-        };
+        let chosen = Chosen::new(Some("gpt-6.1-sol".into()), Some("ludicrous".into()));
         let mut acp = Acp::new("/tmp/work", &briefing(), "Codex", None, true, chosen);
         acp.open();
         acp.hear(INITIALIZED);
@@ -1658,10 +1660,7 @@ for line in sys.stdin:
 
     #[test]
     fn a_session_gone_on_with_keeps_its_choices_but_is_made_careful_again() {
-        let chosen = Chosen {
-            model: Some("gpt-6.1-sol".into()),
-            effort: None,
-        };
+        let chosen = Chosen::new(Some("gpt-6.1-sol".into()), None);
         let mut acp = Acp::new(
             "/tmp/work",
             &briefing(),
@@ -1677,6 +1676,65 @@ for line in sys.stdin:
             sets(&acp.hear(&resumed)),
             [("mode".to_string(), "read-only".to_string())]
         );
+    }
+
+    #[test]
+    fn a_mode_chosen_is_taken_over_the_careful_one_in_a_new_session_and_one_gone_on_with() {
+        for resume in [None, Some("s1".to_string())] {
+            let chosen = Chosen::default().mode(Some("agent".into()));
+            let mut acp = Acp::new(
+                "/tmp/work",
+                &briefing(),
+                "Codex",
+                resume.clone(),
+                true,
+                chosen,
+            );
+            acp.open();
+            acp.hear(INITIALIZED);
+            let answer = if resume.is_some() {
+                CODEX.replace(r#""sessionId":"s1","#, "")
+            } else {
+                CODEX.to_string()
+            };
+            assert_eq!(
+                sets(&acp.hear(&answer)),
+                [],
+                "{resume:?}: it's in Agent already"
+            );
+        }
+        let chosen = Chosen::default().mode(Some("yolo".into()));
+        let mut acp = Acp::new("/tmp/work", &briefing(), "Codex", None, true, chosen);
+        acp.open();
+        acp.hear(INITIALIZED);
+        assert_eq!(
+            sets(&acp.hear(CODEX)),
+            [("mode".to_string(), "read-only".to_string())],
+            "a mode it doesn't offer leaves the careful one"
+        );
+    }
+
+    #[test]
+    fn plan_is_never_chosen_for_an_agent_since_it_wont_use_the_apps_tools() {
+        let offering = |modes: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s1","configOptions":[{{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"agent","options":[{modes}]}}]}}}}"#
+            )
+        };
+        let mut acp = Acp::new(
+            "/tmp/work",
+            &briefing(),
+            "Cursor",
+            None,
+            true,
+            Chosen::default(),
+        );
+        acp.open();
+        acp.hear(INITIALIZED);
+        let heard = acp.hear(&offering(
+            r#"{"value":"agent","name":"Agent"},{"value":"plan","name":"Plan"}"#,
+        ));
+        assert_eq!(sets(&heard), [], "left in its own mode");
     }
 
     #[test]

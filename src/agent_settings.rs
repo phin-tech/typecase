@@ -18,7 +18,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::*;
-use typecase_agent::{AcpChoice, AgentKind, Chosen, Setting, SettingKind, path, registry};
+use typecase_agent::{AcpChoice, AgentKind, Chosen, Setting, path, registry};
 
 use crate::setting_picker::{SettingPicker, SettingPickerEvent};
 use crate::settings::Choice;
@@ -502,7 +502,7 @@ impl AgentSettings {
         }));
     }
 
-    /// Makes a picker for each model and effort the agent asked offers, once it says.
+    /// Makes a picker for each model, effort and mode the agent asked offers, once it says.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((asked, Ok(offered))) = &self.offered else {
             return;
@@ -514,9 +514,7 @@ impl AgentSettings {
         let chosen = (self.setup.chosen)(cx, kind);
         let mut pickers = Vec::new();
         for mut setting in offered.iter().cloned() {
-            if !matches!(setting.kind, SettingKind::Model | SettingKind::Effort)
-                || setting.choices.is_empty()
-            {
+            if !setting.kind.is_kept() || setting.choices.is_empty() {
                 continue;
             }
             // What was kept shows if the agent still offers it; an agent that isn't ACP can be left to its own.

@@ -1,10 +1,10 @@
-//! The agent's model and effort: what it offers, the header's pickers for them, and what's chosen.
+//! The agent's model, effort and mode: what it offers, the header's pickers for them, and what's chosen.
 
 use super::*;
 
 impl AgentPanel {
     /// Keeps the header in step with the agent: asks it what it offers if that isn't known yet, and makes a picker for
-    /// each model and effort setting it has, dropping those it no longer has. Runs whenever the panel changes.
+    /// each model, effort and mode setting it has, dropping those it no longer has. Runs whenever the panel changes.
     pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let kind = (self.setup.agent)(cx);
         self.ask_offered(kind, cx);
@@ -29,11 +29,11 @@ impl AgentPanel {
         }
     }
 
-    /// The settings the header has a picker for: the agent's model and effort, where it offers a choice.
+    /// The settings the header has a picker for: the agent's model, effort and mode, where it offers a choice.
     pub(super) fn shown_settings(&self, kind: AgentKind, cx: &App) -> Vec<Setting> {
         self.settings(kind, cx)
             .into_iter()
-            .filter(|setting| matches!(setting.kind, SettingKind::Model | SettingKind::Effort))
+            .filter(|setting| setting.kind.is_kept())
             .filter(|setting| !setting.choices.is_empty())
             .collect()
     }
@@ -173,11 +173,11 @@ impl AgentPanel {
     }
 
     /// Chooses `value` for `setting` in the conversation showing, or the agent's own with none. An ACP agent takes it
-    /// as it runs; Claude Code and the Pi family are started again with it for the next message. A model or effort is
-    /// kept for the agent, for the conversations after.
+    /// as it runs; Claude Code and the Pi family are started again with it for the next message. A model, effort or
+    /// mode is kept for the agent, for the conversations after.
     pub fn choose(&mut self, setting: &Setting, value: Option<String>, cx: &mut Context<Self>) {
         let kind = (self.setup.agent)(cx);
-        if matches!(setting.kind, SettingKind::Model | SettingKind::Effort) {
+        if setting.kind.is_kept() {
             let chosen = self.chosen_for(kind, cx).with(setting.kind, value.clone());
             self.chosen.insert(kind, chosen.clone());
             cx.emit(AgentEvent::Chose {

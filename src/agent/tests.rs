@@ -970,6 +970,45 @@ fn the_header_has_a_picker_for_each_setting_offered_once_told_the_agent_changed(
 }
 
 #[gpui_kit::test]
+fn an_acp_agents_mode_has_a_picker_and_a_mode_chosen_is_kept_for_the_next_conversation(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use super::{AgentEvent, AgentKind, Setting, SettingKind};
+    use typecase_agent::Choice;
+    let (panel, said, cx) = panel_for(AgentKind::Omp, cx);
+    let mode = Setting::new(
+        "mode",
+        "Mode",
+        SettingKind::Mode,
+        vec![
+            Choice::new("default", "Default"),
+            Choice::new("agent", "Agent"),
+        ],
+    )
+    .current("default");
+    panel.update(cx, |panel, cx| {
+        let key = panel.agent_key(AgentKind::Omp, cx);
+        panel.asking.clear();
+        panel.offered.insert(key, vec![mode.clone()]);
+        panel.agent_changed(cx);
+    });
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert!(panel.pickers.contains_key("mode"), "the header has one");
+    });
+    said.borrow_mut().clear();
+    panel.update(cx, |panel, cx| {
+        panel.choose(&mode, Some("agent".into()), cx);
+    });
+    let said = said.borrow();
+    let [AgentEvent::Chose { agent, chosen }] = &said[..] else {
+        panic!("the choice is said, to be kept: {said:?}");
+    };
+    assert_eq!(*agent, AgentKind::Omp);
+    assert_eq!(chosen.mode.as_deref(), Some("agent"));
+}
+
+#[gpui_kit::test]
 fn claude_codes_model_and_effort_are_offered_and_a_choice_kept_for_its_next_start(
     cx: &mut gpui_kit::TestAppContext,
 ) {

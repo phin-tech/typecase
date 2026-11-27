@@ -63,6 +63,16 @@ pub enum SettingKind {
     Other,
 }
 
+impl SettingKind {
+    /// Whether a choice of it is shown, and kept for the agent's conversations after: its model, effort and mode.
+    pub fn is_kept(self) -> bool {
+        matches!(
+            self,
+            SettingKind::Model | SettingKind::Effort | SettingKind::Mode
+        )
+    }
+}
+
 /// One of a [`Setting`]'s values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -111,12 +121,25 @@ pub struct Chosen {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// An ACP agent's mode, taken over [`CAREFUL`] where the agent offers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 impl Chosen {
     /// `model` and `effort` chosen; none is the agent's own.
     pub fn new(model: Option<String>, effort: Option<String>) -> Self {
-        Self { model, effort }
+        Self {
+            model,
+            effort,
+            mode: None,
+        }
+    }
+
+    /// With `mode` chosen; none leaves the agent in its most careful.
+    pub fn mode(mut self, mode: Option<String>) -> Self {
+        self.mode = mode;
+        self
     }
 
     /// What's chosen for settings of `kind`.
@@ -124,6 +147,7 @@ impl Chosen {
         match kind {
             SettingKind::Model => self.model.as_deref(),
             SettingKind::Effort => self.effort.as_deref(),
+            SettingKind::Mode => self.mode.as_deref(),
             _ => None,
         }
     }
@@ -133,16 +157,18 @@ impl Chosen {
         match kind {
             SettingKind::Model => self.model = value,
             SettingKind::Effort => self.effort = value,
+            SettingKind::Mode => self.mode = value,
             _ => {}
         }
         self
     }
 }
 
-/// The modes an ACP agent is put in, the first it offers, most careful first: Codex's `read-only`, Cursor's `ask`,
-/// Claude's and oh-my-pi's `default` (which asks rather than going ahead), OpenCode's `plan`. Each still uses the
-/// app's MCP tools.
-pub const CAREFUL: [&str; 4] = ["read-only", "ask", "default", "plan"];
+/// The modes an ACP agent is put in unless another's chosen, the first it offers, most careful first: Codex's
+/// `read-only`, Cursor's `ask`, Claude's and oh-my-pi's `default` (which asks rather than going ahead). Each still
+/// uses the app's MCP tools. A `plan` mode isn't one: Cursor's and Claude's only write a plan, and leave the app's
+/// tools alone, so an agent offering none of these is left in its own.
+pub const CAREFUL: [&str; 3] = ["read-only", "ask", "default"];
 
 /// The settings an ACP agent's `configOptions` say, as `session/new` and `session/set_config_option` answer and
 /// `config_option_update` says them. A choice in a group is taken as any other.
@@ -342,10 +368,7 @@ mod tests {
 
     #[test]
     fn claude_code_and_pi_offer_what_their_command_lines_take() {
-        let chosen = Chosen {
-            model: Some("opus".into()),
-            effort: None,
-        };
+        let chosen = Chosen::new(Some("opus".into()), None);
         let claude = line_settings(AgentKind::Claude, &[], &chosen);
         assert_eq!(claude[0].current.as_deref(), Some("opus"));
         assert_eq!(claude[1].current, None, "its own until chosen");
