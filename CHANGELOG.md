@@ -3,6 +3,14 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.30.2 — 2026-11-27
+
+### Fixed
+
+- The filter bar's picked suggestion, the one Return takes, is filled with the theme's primary colour and its words in
+  the primary's foreground, as a menu's chosen item is. The accent it had was too near the popover in some themes
+  (1.25:1 in Typecase Light) to tell which row was picked. Nothing for an app to change.
+
 ## 0.30.1 — 2026-11-23
 
 ### Added
