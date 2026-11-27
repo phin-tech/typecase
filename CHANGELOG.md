@@ -3,6 +3,20 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.30.3 — 2026-11-27
+
+### Added
+
+- The Agent panel's header and its part of Settings offer an ACP agent's mode beside its model and effort, kept for
+  the agent with them (`Chosen::mode`, `Chosen::mode()`, and `SettingKind::is_kept` for the kinds that are). A
+  session begun or gone on with is put in the mode chosen if the agent offers it, or else the most careful, as before.
+  An app that keeps `Chosen` with serde keeps the mode too: nothing for it to change.
+
+### Changed
+
+- `plan` is no longer one of the careful modes (`settings::CAREFUL`): Cursor's and Claude's plan modes only write a
+  plan, and never call the app's tools, so an agent offering no other careful mode is left in its own.
+
 ## 0.30.2 — 2026-11-27
 
 ### Fixed
