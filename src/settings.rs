@@ -20,6 +20,8 @@ use gpui_kit::component::setting::{SelectIndex, SettingGroup, SettingItem, Setti
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use gpui_kit::*;
 
+#[cfg(target_os = "macos")]
+use crate::full_screen;
 use crate::theme::{self, Appearance, ThemePicker};
 
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -280,6 +282,43 @@ struct Open(AnyWindowHandle, WeakEntity<SettingsFrame>);
 
 impl Global for Open {}
 
+/// Opens a window for settings, as [`gpui_kit::open_window`] does, that can't go full screen. It's how
+/// [`open_window`] opens its own, for an app that has a view around its [`SettingsFrame`].
+///
+/// macOS gives such a window no full-screen button, though it can still be resized, and a tiling window manager floats
+/// it rather than tiling it as a main window. The window is shown as `options` ask, once that's set.
+pub fn open<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> Result<(AnyWindowHandle, Entity<V>)> {
+    #[cfg(target_os = "macos")]
+    {
+        let (show, focus) = (options.show, options.focus);
+        let hidden = WindowOptions {
+            show: false,
+            focus: false,
+            ..options
+        };
+        let (handle, view) = gpui_kit::open_window(hidden, cx, |window, cx| {
+            full_screen::disallow(window);
+            build(window, cx)
+        })?;
+        if show {
+            handle.update(cx, |_, window, _| {
+                if focus {
+                    window.activate_window();
+                } else {
+                    full_screen::show_behind_focus(window);
+                }
+            })?;
+        }
+        Ok((handle, view))
+    }
+    #[cfg(not(target_os = "macos"))]
+    gpui_kit::open_window(options, cx, build)
+}
+
 /// Opens the settings in a window of their own, titled `title`, or brings forward the one
 /// that's open. It's the app's `Settings…` (`cmd-,`).
 pub fn open_window(
@@ -310,7 +349,7 @@ pub fn open_window(
         ))),
         ..Default::default()
     };
-    let (handle, frame) = gpui_kit::open_window(options, cx, |window, cx| {
+    let (handle, frame) = open(options, cx, |window, cx| {
         cx.new(|cx| SettingsFrame::new(sections, window, cx))
     })?;
     cx.set_global(Open(handle, frame.downgrade()));
@@ -326,10 +365,10 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AppContext as _, Context, Entity, InteractiveElement as _, Modifiers, ParentElement as _,
-        TestAppContext, VisualTestContext, div, px, size,
+        TestAppContext, VisualTestContext, WindowOptions, div, px, size,
     };
 
-    use super::{Section, SettingsFrame};
+    use super::{Section, SettingsFrame, open};
     use crate::theme;
 
     fn general() -> Section {
@@ -378,6 +417,38 @@ mod tests {
         let line = cx.update(|window, _| window.find(format!("0-{at}")).bounds());
         cx.simulate_click(line.center(), Modifiers::none());
         draw(cx);
+    }
+
+    /// Opens a settings window as `options` ask, and says whether it was given the keyboard.
+    fn is_active_once_opened(options: WindowOptions, cx: &mut TestAppContext) -> bool {
+        let (handle, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                theme::init(cx);
+                open(options, cx, |window, cx| {
+                    cx.new(|cx| SettingsFrame::new(vec![general()], window, cx))
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn the_window_is_given_the_keyboard_as_it_opens(cx: &mut TestAppContext) {
+        assert!(is_active_once_opened(WindowOptions::default(), cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_window_asked_for_hidden_stays_out_of_the_way(cx: &mut TestAppContext) {
+        let options = WindowOptions {
+            show: false,
+            focus: false,
+            ..WindowOptions::default()
+        };
+        assert!(!is_active_once_opened(options, cx));
     }
 
     #[gpui_kit::test]

@@ -736,6 +736,8 @@ beside it. It's gpui-kit's `Settings`, a page to a section.
 - `Section::page(name, page)` takes a page of gpui-kit's own setting fields, grouped and resettable, as it is.
 - `settings::open_window(title, sections, cx)` opens it as a window of its own, or brings forward the one that's
   open. `SettingsFrame::show(name)` goes to a section, and `SettingsFrame` alone fills any view.
+- `settings::open(options, cx, build)` is `gpui_kit::open_window` for an app with a settings view of its own. Either
+  way the window can be resized but can't go full screen, so a tiling window manager floats it.
 
 ```rust
 use typecase::settings::{self, Section};

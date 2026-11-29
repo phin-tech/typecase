@@ -62,6 +62,12 @@ typecase-rich = { path = "crates/rich", version = "0.30.3", optional = true }
 # With the `terminal` feature: gpui-cn's terminal on libghostty-vt, vendored. Building it needs Zig 0.17.
 gpui-cn-terminal = { path = "vendor/gpui-cn-terminal", version = "0.8.0", optional = true }
 
+# Keeping the settings window out of full screen, which GPUI has no option for.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSView", "NSWindow"] }
+raw-window-handle = "0.6"
+
 [features]
 # Serialize and Deserialize for theme::ThemeSettings and theme::Appearance, for an app that saves them.
 serde = ["dep:serde"]
