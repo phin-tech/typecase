@@ -152,7 +152,7 @@ impl QuickAdd {
 }
 
 impl Render for QuickAdd {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let capture = self.reading(cx);
         let theme = cx.theme();
         let (border, chip_bg, background, foreground) = (
@@ -188,7 +188,7 @@ impl Render for QuickAdd {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::dismiss))
             // 480pt at the apps' 13px text.
-            .w(rems(37.))
+            .w(crate::overlay::fitting(rems(37.), window))
             .flex()
             .flex_col()
             .bg(background)

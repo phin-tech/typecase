@@ -124,7 +124,7 @@ impl RepeatPrompt {
 }
 
 impl Render for RepeatPrompt {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let interval = self.interval();
         let theme = cx.theme();
         let (selection, muted, border, danger) = (
@@ -174,7 +174,7 @@ impl Render for RepeatPrompt {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .w(px(350.))
+            .w(crate::overlay::fitting(rems(350. / 13.), window))
             .flex()
             .flex_col()
             .bg(cx.theme().popover)

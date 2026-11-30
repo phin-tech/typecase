@@ -786,19 +786,34 @@ impl<T: Clone + 'static> CommandPalette<T> {
                     .flex()
                     .gap_2()
                     .min_w_0()
-                    .child(label)
+                    // The middle goes, since a path is told by its end and a title by its start.
+                    .child(shortened(div()).min_w_0().child(label))
                     .when_some(command.group.clone(), |this, group| {
-                        this.child(div().text_color(muted).child(group))
+                        this.child(div().flex_none().text_color(muted).child(group))
                     }),
             )
             .when_some(shortcut, |this, shortcut| {
-                this.child(div().flex_none().text_color(muted).child(shortcut))
+                this.child(
+                    // Keys stay whole; something longer, such as a path, leaves the label some of the row.
+                    shortened(div())
+                        .flex_none()
+                        .max_w(relative(0.6))
+                        .text_color(muted)
+                        .child(shortcut),
+                )
             })
     }
 }
 
+/// One line, without its middle if there isn't room for all of it.
+fn shortened(text: Div) -> Div {
+    text.overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
+}
+
 impl<T: Clone + 'static> Render for CommandPalette<T> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let end = (self.top + self.rows).min(self.found.len());
         let rows: Vec<_> = (self.top..end).map(|row| self.row(row, cx)).collect();
         let empty = rows.is_empty();
@@ -875,7 +890,8 @@ impl<T: Clone + 'static> Render for CommandPalette<T> {
                 palette.leave();
                 cx.notify();
             }))
-            .w(WIDTH)
+            .w(crate::overlay::fitting(WIDTH, window))
+            .debug_selector(|| "palette".into())
             .flex()
             .flex_col()
             .bg(cx.theme().popover)
@@ -895,7 +911,7 @@ impl<T: Clone + 'static> Render for CommandPalette<T> {
                     .flex_wrap()
                     .child(div().text_color(muted).child(self.title()))
                     .children(chips)
-                    .child(typed),
+                    .child(div().min_w_0().child(typed)),
             )
             .when(!suggestions.is_empty(), |this| {
                 this.child(
@@ -1582,5 +1598,38 @@ mod tests {
         );
         cx.simulate_input("x");
         assert_eq!(queries(&said), ["+home x"]);
+    }
+
+    /// How wide a palette is in a window `width` across, and how wide it would like to be, listing one short command and one longer than any window here.
+    fn width_in(width: f32, cx: &mut TestAppContext) -> (gpui_kit::Pixels, gpui_kit::Pixels) {
+        let path =
+            "projects/a-rather-long-folder/another-folder/a-very-long-note-name.fiche".repeat(3);
+        let (_, _, cx) = open::<String>(cx, move |window, cx| {
+            let commands = vec![
+                Command::new("save", "file.save".to_string()),
+                Command::new(path.clone(), "open".to_string()).shortcut(path),
+            ];
+            CommandPalette::new("find note", commands, window, cx)
+        });
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(600.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let palette = cx.debug_bounds("palette").unwrap();
+        let row = cx.debug_bounds("palette-row-1").unwrap();
+        assert!(row.left() >= palette.left() && row.right() <= palette.right());
+        let wanted = cx.update(|window, _| super::WIDTH.to_pixels(window.rem_size()));
+        (palette.size.width, wanted)
+    }
+
+    #[gpui_kit::test]
+    fn it_fits_a_narrow_window_however_long_a_command_is(cx: &mut TestAppContext) {
+        let (width, _) = width_in(320., cx);
+        assert!(width < gpui_kit::px(320.), "{width:?}");
+    }
+
+    #[gpui_kit::test]
+    fn it_keeps_its_width_in_a_wide_window_however_long_a_command_is(cx: &mut TestAppContext) {
+        let (width, wanted) = width_in(1200., cx);
+        assert_eq!(width, wanted);
     }
 }

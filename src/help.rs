@@ -12,6 +12,8 @@ use gpui_kit::*;
 use typecase_leader::Binding;
 
 const WIDTH: Rems = rems(64.5);
+/// The least room a column of keys wants before it goes beneath the one beside it.
+const COLUMN_WIDTH: Rems = rems(20.);
 const KEY_WIDTH: Rems = rems(8.5);
 const COLUMNS: usize = 3;
 
@@ -243,7 +245,7 @@ fn section(section: &Section, cx: &App) -> Div {
                     .text_color(cx.theme().muted_foreground)
                     .child(shortcut.keys.clone()),
             )
-            .child(shortcut.description.clone())
+            .child(div().min_w_0().child(shortcut.description.clone()))
     });
     div()
         .flex()
@@ -258,15 +260,23 @@ fn section(section: &Section, cx: &App) -> Div {
 }
 
 impl Render for KeyHelp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown();
         let empty = shown.is_empty();
+        let width = crate::overlay::fitting(WIDTH, window);
+        // Too narrow for its columns side by side, the sheet has them beneath each other, and scrolls.
+        let is_narrow = width < WIDTH.to_pixels(window.rem_size());
         let columns: Vec<_> = columns(shown, self.columns)
             .iter()
             .map(|sections| {
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .map(|column| match is_narrow {
+                        true => {
+                            column.min_w(COLUMN_WIDTH.to_pixels(window.rem_size()).min(width * 0.8))
+                        }
+                        false => column.min_w_0(),
+                    })
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -276,7 +286,7 @@ impl Render for KeyHelp {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .w(WIDTH)
+            .w(width)
             .flex()
             .flex_col()
             .text_sm()
@@ -308,6 +318,7 @@ impl Render for KeyHelp {
                     .overflow_y_scroll()
                     .p_5()
                     .flex()
+                    .when(is_narrow, |this| this.flex_wrap())
                     .gap_5()
                     .children(columns)
                     .when(empty, |this| {

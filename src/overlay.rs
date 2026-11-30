@@ -48,6 +48,17 @@ pub(crate) fn hold_focus<T: 'static>(
 /// 13px text, further at a larger one.
 const TOP: Rems = rems(6.);
 
+/// The room left on each side of a part in a window too narrow for it.
+const MARGIN: Rems = rems(0.75);
+
+/// `width`, or what the window has room for if that's less, for a part that sits over it. It's measured from the
+/// window, so it holds wherever the app puts the part, and what's in the part can't widen it.
+pub(crate) fn fitting(width: Rems, window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    let room = window.viewport_size().width - MARGIN.to_pixels(rem) * 2.;
+    width.to_pixels(rem).min(room).max(px(0.))
+}
+
 type Dismiss = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// Where the part sits in the window.

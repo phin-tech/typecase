@@ -3,6 +3,16 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.30.4 — 2026-11-30
+
+### Fixed
+
+- The palette, key help, quick add, and the date and repeat prompts are never wider than the window. A palette row's
+  label or shortcut that doesn't fit loses its middle, where a long one widened the palette past both sides of the
+  window, and key help's columns go beneath each other in a window too narrow for them. The repeat prompt's width is in
+  rems. They keep a margin of 0.75rem on each side, so an app that gives one a window exactly its width makes the
+  window that much wider.
+
 ## 0.30.3 — 2026-11-27
 
 ### Added

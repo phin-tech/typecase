@@ -154,7 +154,7 @@ impl DatePrompt {
 }
 
 impl Render for DatePrompt {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let resolved = self.resolved();
         let shown = resolved.unwrap_or(self.base);
         let answer = resolved.map_or_else(
@@ -182,7 +182,7 @@ impl Render for DatePrompt {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .w(rems(27.))
+            .w(crate::overlay::fitting(rems(27.), window))
             .flex()
             .flex_col()
             .bg(cx.theme().popover)
