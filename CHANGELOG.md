@@ -3,6 +3,19 @@
 What changed in each Typecase release, newest first. Every crate in the workspace shares the version, and apps take
 them from the tag of the same name, `v0.14.0`.
 
+## 0.30.5 — 2026-12-01
+
+### Added
+
+- `settings::open`, which opens a window as `gpui_kit::open_window` does but keeps it out of full screen, so a tiling
+  window manager floats it. An app that opens its settings window itself calls it in place of
+  `gpui_kit::open_window`. `cargo run --example settings` shows it.
+
+### Fixed
+
+- `settings::open_window`'s window can't go full screen, as a settings window shouldn't. It can still be resized.
+  Nothing for an app to change.
+
 ## 0.30.4 — 2026-11-30
 
 ### Fixed

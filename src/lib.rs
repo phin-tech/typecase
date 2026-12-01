@@ -59,6 +59,8 @@ pub mod extensions_settings;
 pub mod filter_bar;
 pub mod font_picker;
 pub mod found;
+#[cfg(target_os = "macos")]
+mod full_screen;
 pub mod help;
 pub mod leader;
 pub mod overlay;
